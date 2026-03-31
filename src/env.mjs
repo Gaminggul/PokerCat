@@ -27,8 +27,8 @@ const server = z.object({
     GITHUB_CLIENT_ID: z.string(),
     GITHUB_CLIENT_SECRET: z.string(),
     PUSHER_SECRET: z.string().min(1),
-    PROXY_URL: z.string().url(),
-    PROXY_SECRET: z.string().min(1),
+    PROXY_URL: z.string().url().optional(),
+    PROXY_SECRET: z.string().optional(),
 });
 
 /**

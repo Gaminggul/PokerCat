@@ -1,11 +1,9 @@
 import dayjs from "dayjs";
 import type { NextApiHandler } from "next";
 import { prisma } from "../../server/db";
-import superagent from "superagent";
 import { z } from "zod";
-import type { TimerObjectSchema } from "../../code/timer_obj";
-import { v4 } from "uuid";
 import { panic } from "functional-utilities";
+import { disconnect_user } from "../../code/disconnect";
 
 const pusher_existence_schema = z.object({
     time_ms: z.number(),
@@ -22,55 +20,58 @@ const pusher_existence_schema = z.object({
 
 type PusherExistence = z.infer<typeof pusher_existence_schema>;
 
+const DISCONNECT_DELAY_MS = 5000;
+
 async function handle_event(event: PusherExistence["events"][number]) {
     if (event.name === "channel_occupied") {
         return;
     }
-    const timeout_time = dayjs().add(5, "second").toDate();
 
-    console.log("Setting timeout for channel", event.channel);
+    console.log("Channel vacated:", event.channel);
+
     if (event.channel.startsWith("lobby")) {
-        console.log("Deleting lobby");
+        console.log("Deleting lobby for channel", event.channel);
         await prisma.lobby.delete({
-            where: {
-                channel: event.channel,
-            },
-        }); // deleting a lobby cascades to deleting the players and game
+            where: { channel: event.channel },
+        });
         return;
     }
+
     if (!event.channel.startsWith("player")) {
         panic("Invalid channel name");
     }
+
+    const timeout_time = dayjs().add(DISCONNECT_DELAY_MS, "millisecond").toDate();
+
     const user = await prisma.user.update({
-        where: {
-            channel: event.channel,
-        },
-        data: {
-            timeout: timeout_time,
-        },
-        select: {
-            id: true,
-            player: true,
-        },
+        where: { channel: event.channel },
+        data: { timeout: timeout_time },
+        select: { id: true, player: true },
     });
+
     if (!user.player) {
-        console.log("Player already deleted");
+        console.log("User has no active player, skipping disconnect");
         return;
     }
-    const data: z.infer<typeof TimerObjectSchema> = {
-        user_id: user.id,
-        purpose: "disconnect",
-        date: timeout_time,
-        id: v4(),
-    };
-    const request_url = `https://hooket.moeglich.dev/hooket/set_timer?at=${timeout_time.toISOString()}&webhook=${encodeURIComponent(
-        "https://proxy.moeglich.dev/poker_timer",
-    )}`;
-    console.log(request_url);
-    await superagent
-        .post(request_url)
-        .set("Content-Type", "application/json")
-        .send(JSON.stringify(data));
+
+    // Schedule disconnect after delay. If the user reconnects in time,
+    // the pong mutation sets timeout=null, and the check below will abort.
+    setTimeout(async () => {
+        try {
+            const fresh = await prisma.user.findUnique({
+                where: { id: user.id },
+                select: { timeout: true },
+            });
+            if (fresh?.timeout && dayjs().isAfter(dayjs(fresh.timeout))) {
+                console.log("Disconnecting user", user.id);
+                await disconnect_user(user.id);
+            } else {
+                console.log("User", user.id, "reconnected in time, skipping disconnect");
+            }
+        } catch (e) {
+            console.error("Error in disconnect timer for user", user.id, e);
+        }
+    }, DISCONNECT_DELAY_MS);
 }
 
 const handler: NextApiHandler = async (req, res) => {

@@ -13,50 +13,39 @@ Multiplayer Texas Hold'em Poker im Browser. Echtzeit-Kommunikation via Pusher, B
 | Datenbank | CockroachDB + Prisma ORM |
 | Realtime | Pusher |
 | Styling | Tailwind CSS + NextUI |
-| Socket-Server | Rust (Tokio) |
 
 ---
 
 ## Voraussetzungen
 
 - **Node.js** ≥ 18
-- **pnpm** (`npm install -g pnpm`)
-- **Rust + Cargo** (für den Socket-Server, optional für lokale Entwicklung)
-  - Installation: https://rustup.rs
+- **pnpm** — `npm install -g pnpm`
 - Ein **CockroachDB**-Cluster (kostenlos unter https://cockroachlabs.cloud)
-- Ein **Pusher**-Account (kostenloser Sandbox-Plan reicht aus, https://pusher.com)
+- Ein **Pusher**-Account (kostenloser Sandbox-Plan reicht, https://pusher.com)
 - Mindestens **einen OAuth-Provider** (Discord, Google oder GitHub)
 
 ---
 
-## Setup
+## Lokale Entwicklung
 
-### 1. Dependencies installieren
+### 1. Abhängigkeiten installieren
 
 ```bash
 pnpm install
 ```
 
-### 2. Umgebungsvariablen konfigurieren
+### 2. Umgebungsvariablen setzen
 
 ```bash
 cp .env.example .env
 ```
 
-Dann `.env` mit den eigenen Werten befüllen (siehe Abschnitt [Umgebungsvariablen](#umgebungsvariablen)).
+`.env` befüllen — siehe [Umgebungsvariablen](#umgebungsvariablen) weiter unten.
 
 ### 3. Datenbank einrichten
 
-Schema in die Datenbank pushen:
-
 ```bash
 pnpm dlx prisma db push
-```
-
-Prisma Client generieren (wird auch automatisch nach `pnpm install` ausgeführt):
-
-```bash
-pnpm dlx prisma generate
 ```
 
 ### 4. Entwicklungsserver starten
@@ -65,17 +54,129 @@ pnpm dlx prisma generate
 pnpm dev
 ```
 
-Die App läuft unter http://localhost:3000.
+App läuft unter http://localhost:3000.
 
-### 5. Socket-Server starten (optional, für Disconnect-Handling)
+> **Hinweis:** Pusher-Webhooks (für automatisches Disconnect-Handling) funktionieren lokal nicht ohne einen Tunnel (z.B. [ngrok](https://ngrok.com)). Das Spiel selbst läuft trotzdem vollständig.
 
-Der Rust-Socket-Server leitet eingehende Webhook-Anfragen vom Proxy an die lokale Next.js-App weiter. Ohne ihn funktioniert das Spiel, aber Spieler werden bei Verbindungsabbruch nicht automatisch aus der Lobby entfernt.
+---
+
+## VPS-Deployment (Self-Hosting)
+
+Diese Anleitung setzt einen Linux-VPS mit einer Domain voraus (z.B. `poker.example.com`).
+
+### 1. VPS vorbereiten
 
 ```bash
-pnpm socket
+# Node.js 18+ installieren (via nvm empfohlen)
+curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.39.7/install.sh | bash
+source ~/.bashrc
+nvm install 18
+nvm use 18
+
+# pnpm installieren
+npm install -g pnpm
+
+# PM2 installieren (Prozess-Manager)
+npm install -g pm2
+
+# Nginx installieren
+sudo apt update && sudo apt install -y nginx certbot python3-certbot-nginx
 ```
 
-> Der Socket-Server liest `PROXY_URL` und `PROXY_SECRET` aus der `.env`.
+### 2. App auf den VPS deployen
+
+```bash
+# Repo klonen
+git clone <dein-repo-url> /var/www/pokercat
+cd /var/www/pokercat
+
+# Abhängigkeiten installieren
+pnpm install
+
+# .env erstellen und befüllen
+cp .env.example .env
+nano .env
+```
+
+Wichtig in der `.env` für Production:
+```env
+NEXTAUTH_URL=https://poker.example.com
+NODE_ENV=production
+```
+
+### 3. Datenbank-Schema pushen
+
+```bash
+pnpm dlx prisma db push
+```
+
+### 4. App bauen und starten
+
+```bash
+pnpm build
+pm2 start "pnpm start" --name pokercat
+pm2 save
+pm2 startup   # Autostart nach Reboot einrichten (Befehl ausführen der ausgegeben wird)
+```
+
+### 5. Nginx konfigurieren
+
+```bash
+sudo nano /etc/nginx/sites-available/pokercat
+```
+
+Inhalt:
+```nginx
+server {
+    listen 80;
+    server_name poker.example.com;
+
+    location / {
+        proxy_pass http://localhost:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection 'upgrade';
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_cache_bypass $http_upgrade;
+    }
+}
+```
+
+```bash
+sudo ln -s /etc/nginx/sites-available/pokercat /etc/nginx/sites-enabled/
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+### 6. SSL einrichten (HTTPS)
+
+```bash
+sudo certbot --nginx -d poker.example.com
+```
+
+Certbot aktualisiert die Nginx-Config automatisch. SSL erneuert sich selbst.
+
+### 7. Pusher-Webhook konfigurieren
+
+Im Pusher-Dashboard unter **Webhooks**:
+
+- **URL:** `https://poker.example.com/api/pusher_poker_existence`
+- **Event types:** Channel existence
+
+Das ist alles — kein Proxy, kein Rust Socket-Server nötig.
+
+### 8. Updates deployen
+
+```bash
+cd /var/www/pokercat
+git pull
+pnpm install
+pnpm build
+pm2 restart pokercat
+```
 
 ---
 
@@ -85,38 +186,41 @@ pnpm socket
 
 | Variable | Beschreibung |
 |---|---|
-| `DATABASE_URL` | CockroachDB Connection String (Format: `postgresql://user:pass@host:26257/db?sslmode=verify-full`) |
+| `DATABASE_URL` | CockroachDB Connection String |
+
+Format: `postgresql://user:password@host:26257/pokercat?sslmode=verify-full`
 
 **CockroachDB einrichten:**
-1. Account erstellen auf https://cockroachlabs.cloud
-2. Neuen kostenlosen Cluster anlegen
-3. Unter *Connect* den Connection String kopieren (PostgreSQL-Format)
+1. Kostenlosen Cluster anlegen auf https://cockroachlabs.cloud
+2. Unter *Connect* → *Connection string* → Format: PostgreSQL
+
+---
 
 ### NextAuth
 
 | Variable | Beschreibung |
 |---|---|
-| `NEXTAUTH_SECRET` | Zufälliger String, generieren mit `openssl rand -base64 32` |
-| `NEXTAUTH_URL` | Basis-URL der App, z.B. `http://localhost:3000` |
+| `NEXTAUTH_SECRET` | Zufälliger String — `openssl rand -base64 32` |
+| `NEXTAUTH_URL` | Basis-URL der App (`http://localhost:3000` lokal, `https://deine-domain.com` in Prod) |
+
+---
 
 ### OAuth-Provider
 
-Mindestens einen Provider konfigurieren. Leere Strings für nicht genutzte Provider sind erlaubt.
+Mindestens einen konfigurieren. Leere Strings für nicht genutzte Provider sind ok.
 
-**Discord** (empfohlen für lokale Entwicklung)
-1. App erstellen unter https://discord.com/developers/applications
-2. Unter *OAuth2 → Redirects* hinzufügen: `http://localhost:3000/api/auth/callback/discord`
-3. Client ID und Secret kopieren
+**Discord** (einfachste Einrichtung)
+1. App anlegen: https://discord.com/developers/applications
+2. Unter *OAuth2 → Redirects*: `https://deine-domain.com/api/auth/callback/discord`
 
 | Variable | Wert |
 |---|---|
-| `DISCORD_CLIENT_ID` | Client ID aus dem Discord Developer Portal |
-| `DISCORD_CLIENT_SECRET` | Client Secret aus dem Discord Developer Portal |
+| `DISCORD_CLIENT_ID` | Client ID |
+| `DISCORD_CLIENT_SECRET` | Client Secret |
 
 **Google**
-1. Projekt in der Google Cloud Console anlegen: https://console.cloud.google.com
-2. *APIs & Services → Credentials → OAuth 2.0 Client IDs* erstellen
-3. Autorisierte Redirect URI: `http://localhost:3000/api/auth/callback/google`
+1. Projekt in Google Cloud: https://console.cloud.google.com → APIs & Services → Credentials
+2. OAuth 2.0 Client erstellen, Redirect: `https://deine-domain.com/api/auth/callback/google`
 
 | Variable | Wert |
 |---|---|
@@ -124,19 +228,21 @@ Mindestens einen Provider konfigurieren. Leere Strings für nicht genutzte Provi
 | `GOOGLE_CLIENT_SECRET` | Client Secret |
 
 **GitHub**
-1. OAuth App erstellen unter https://github.com/settings/developers
-2. Authorization callback URL: `http://localhost:3000/api/auth/callback/github`
+1. OAuth App: https://github.com/settings/developers
+2. Authorization callback URL: `https://deine-domain.com/api/auth/callback/github`
 
 | Variable | Wert |
 |---|---|
 | `GITHUB_CLIENT_ID` | Client ID |
 | `GITHUB_CLIENT_SECRET` | Client Secret |
 
+---
+
 ### Pusher
 
-1. Account erstellen und neue App anlegen unter https://pusher.com
-2. Im Pusher-Dashboard unter *App Settings*: **Enable client events** aktivieren
-3. Unter *Webhooks*: neuen Webhook hinzufügen (siehe unten)
+1. App anlegen auf https://pusher.com
+2. *App Settings* → **Enable client events** aktivieren
+3. *Webhooks* → URL eintragen: `https://deine-domain.com/api/pusher_poker_existence`, Event: Channel existence
 
 | Variable | Wo zu finden |
 |---|---|
@@ -145,22 +251,18 @@ Mindestens einen Provider konfigurieren. Leere Strings für nicht genutzte Provi
 | `NEXT_PUBLIC_PUSHER_CLUSTER` | Pusher Dashboard → App Keys (z.B. `eu`) |
 | `PUSHER_SECRET` | Pusher Dashboard → App Keys |
 
-**Pusher Webhook konfigurieren** (für Disconnect-Erkennung):
-- URL: `https://<dein-proxy>/pusher_poker_existence`
-- Events: *Channel existence*
+---
 
-> Ohne Webhook und Proxy-Server läuft das Spiel, aber Spieler werden bei Tab-Schließen nicht automatisch aus Lobbys entfernt.
+## Scripts
 
-### Proxy / Socket-Server
-
-Der Socket-Server verbindet sich per WebSocket mit einem Proxy-Dienst, der externe HTTP-Anfragen (Pusher Webhooks, Timer-Callbacks) an die lokal laufende Next.js-App weiterleitet.
-
-| Variable | Beschreibung |
+| Script | Beschreibung |
 |---|---|
-| `PROXY_URL` | WebSocket-URL des Proxy-Diensts (Format: `wss://host/ws`) |
-| `PROXY_SECRET` | Shared Secret zur Authentifizierung beim Proxy |
-
-> Für lokale Entwicklung ohne Webhook-Handling können `PROXY_URL` und `PROXY_SECRET` auf beliebige Platzhalterwerte gesetzt werden. Der Socket-Server muss dann nicht gestartet werden.
+| `pnpm dev` | Entwicklungsserver |
+| `pnpm build` | Produktions-Build |
+| `pnpm start` | Produktions-Server |
+| `pnpm studio` | Prisma Studio (DB-Browser) |
+| `pnpm lint` | ESLint |
+| `pnpm format` | Prettier |
 
 ---
 
@@ -168,58 +270,32 @@ Der Socket-Server verbindet sich per WebSocket mit einem Proxy-Dienst, der exter
 
 ```
 src/
-├── code/           # Reine Spiellogik (unabhängig von DB und UI)
-│   ├── cards.ts        # Kartendecks und Hand-Evaluierung
-│   ├── classes/        # MPGameState, MPLobby, MPPlayer, MPUser
-│   └── game_data.ts    # Zod-Schemas für Spielzustand
-├── components/     # React-Komponenten
-│   ├── table_old.tsx   # Spieltisch-UI
-│   ├── timer.tsx       # Countdown-Timer
-│   └── layout.tsx      # Navigation und Layout
-├── pages/          # Next.js-Seiten und API-Routes
-│   ├── index.tsx       # Startseite
-│   ├── lobby/[id]/     # Lobby- und Spielseite
-│   ├── social.tsx      # Freundesliste
-│   ├── settings.tsx    # Einstellungen
-│   └── api/            # REST-Endpoints (Pusher-Webhooks, Timer)
-├── server/         # Backend
-│   ├── api/routers/    # tRPC-Router (game, lobby, user)
-│   ├── auth.ts         # NextAuth-Konfiguration
-│   ├── db.ts           # Prisma-Client
-│   └── pusher.ts       # Pusher-Server-Client
-└── rlibs/
-    └── socket/     # Rust WebSocket-Client (Webhook-Proxy)
+├── code/               # Reine Spiellogik (unabhängig von DB und UI)
+│   ├── cards.ts            # Kartendecks und Hand-Evaluierung
+│   ├── classes/            # MPGameState, MPLobby, MPPlayer, MPUser
+│   └── game_data.ts        # Zod-Schemas für Spielzustand
+├── components/         # React-Komponenten
+│   ├── table_old.tsx       # Spieltisch-UI
+│   ├── timer.tsx           # Countdown-Timer
+│   └── layout.tsx          # Navigation und Layout
+├── pages/              # Next.js-Seiten und API-Routes
+│   ├── index.tsx           # Startseite
+│   ├── lobby/[id]/         # Lobby- und Spielseite
+│   ├── social.tsx          # Freundesliste
+│   ├── settings.tsx        # Einstellungen
+│   └── api/                # REST-Endpoints (Pusher-Webhooks, Timer)
+└── server/             # Backend
+    ├── api/routers/        # tRPC-Router (game, lobby, user)
+    ├── auth.ts             # NextAuth-Konfiguration
+    └── db.ts               # Prisma-Client
 ```
-
----
-
-## Verfügbare Scripts
-
-| Script | Beschreibung |
-|---|---|
-| `pnpm dev` | Entwicklungsserver starten (Next.js) |
-| `pnpm build` | Produktions-Build erstellen |
-| `pnpm start` | Produktions-Build ausführen |
-| `pnpm socket` | Rust Socket-Server starten |
-| `pnpm studio` | Prisma Studio öffnen (Datenbank-Browser) |
-| `pnpm lint` | ESLint ausführen |
-| `pnpm format` | Prettier ausführen |
 
 ---
 
 ## Spielablauf
 
-1. **Einloggen** via Discord, Google oder GitHub
-2. **Lobby erstellen** (privat) oder **Spiel beitreten** (öffentlich)
-3. Bei öffentlichen Lobbys startet das Spiel automatisch, sobald ≥ 2 Spieler da sind (10-Sekunden-Countdown)
-4. Bei privaten Lobbys kann der Owner das Spiel manuell starten, sobald ≥ 2 Spieler da sind
-5. Texas Hold'em wird gespielt — Setzen, Checken, Folden
-6. Nach Spielende startet automatisch eine neue Runde (Blinds rotieren)
-
----
-
-## Bekannte Einschränkungen
-
-- Die Spieleranzahl pro Lobby ist auf 10 begrenzt (`player_max_amount` in `src/code/constants.ts`)
-- Das Mindest-Startkapital beträgt 1000 Chips (in `prisma/schema.prisma` als Default)
-- Der automatische Disconnect nach Tab-Schließen funktioniert nur mit konfiguriertem Proxy und Socket-Server
+1. Einloggen via Discord, Google oder GitHub
+2. **Join** — tritt einer öffentlichen Lobby bei; startet automatisch mit Countdown sobald ≥ 2 Spieler da sind
+3. **Create** — erstellt eine private Lobby; Owner kann manuell starten sobald ≥ 2 Spieler beigetreten sind
+4. Texas Hold'em — Setzen, Checken, Folden, All-In
+5. Nach Spielende startet automatisch eine neue Runde, Blinds rotieren

@@ -3,6 +3,7 @@ import { prisma } from "../../../db";
 import { v4 } from "uuid";
 import { panic } from "functional-utilities";
 import { default as dayjs } from "dayjs";
+import { z } from "zod";
 import { MPGameState } from "../../../../code/classes/mp_game_state";
 import { MPLobby } from "../../../../code/classes/mp_lobby";
 import { lobbyAction } from "./action";
@@ -54,6 +55,22 @@ export const lobbyRouter = createTRPCRouter({
         return mp_lobby.visualize();
     }),
 
+    updateLobbyName: protectedProcedure
+        .input(z.object({ name: z.string().min(1).max(40) }))
+        .mutation(async ({ ctx, input }) => {
+            const userId = ctx.session.user.id;
+            const lobby = await prisma.lobby.findFirst({
+                where: { ownerId: userId },
+            });
+            if (!lobby) {
+                throw new Error("No owned lobby found");
+            }
+            await prisma.lobby.update({
+                where: { id: lobby.id },
+                data: { name: input.name },
+            });
+        }),
+
     globalRoundReset: protectedProcedure.mutation(async () => {
         // This is a global reset and only temporary
         await prisma.lobby.deleteMany({});
@@ -87,15 +104,17 @@ export const lobbyRouter = createTRPCRouter({
         if (!lobby) {
             throw new Error("Not in a lobby");
         }
-        if (!lobby.startAt) {
+        const isPrivateOwner =
+            lobby.access === "private" && lobby.ownerId === userId;
+        if (!lobby.startAt && !isPrivateOwner) {
             throw new Error("Lobby not ready to start (start not scheduled)");
         }
-        const time_offset = dayjs()
-            .subtract(dayjs(lobby.startAt).millisecond(), "milliseconds")
-            .millisecond();
-        console.log(time_offset);
-        if (time_offset > 1000) {
-            throw new Error("Lobby not ready to start (too early)");
+        if (lobby.startAt && !isPrivateOwner) {
+            const time_offset = dayjs(lobby.startAt).diff(dayjs(), "milliseconds");
+            console.log(time_offset);
+            if (time_offset > 1000) {
+                throw new Error("Lobby not ready to start (too early)");
+            }
         }
         if (lobby.game?.instance.id) {
             throw new Error("Lobby already has a game");

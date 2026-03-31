@@ -1,18 +1,23 @@
 import { Button } from "@nextui-org/react";
 import { noop } from "functional-utilities";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { DarkModeSwitch } from "react-toggle-dark-mode";
 
 const DarkModeToggle: React.FC = () => {
     const [isDarkMode, setIsDarkMode] = useState(false);
 
+    useEffect(() => {
+        const stored = localStorage.getItem("darkMode");
+        const enabled = stored === "true";
+        setIsDarkMode(enabled);
+        document.documentElement.classList.toggle("dark", enabled);
+    }, []);
+
     const toggleDarkMode = () => {
-        if (isDarkMode) {
-            document.documentElement.classList.remove("dark");
-        } else {
-            document.documentElement.classList.add("dark");
-        }
-        setIsDarkMode(!isDarkMode);
+        const next = !isDarkMode;
+        document.documentElement.classList.toggle("dark", next);
+        localStorage.setItem("darkMode", String(next));
+        setIsDarkMode(next);
     };
 
     return (

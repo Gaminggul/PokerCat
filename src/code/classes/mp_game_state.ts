@@ -78,7 +78,7 @@ export class MPPlayer implements Player, PrismaPlayer {
     }
 
     get_name(): string {
-        return this.id;
+        return this.name;
     }
 
     get_state(): $Enums.PlayerState {
@@ -190,7 +190,17 @@ export class MPGameState implements GameState<MPPlayer> {
     async distribute(): Promise<void> {
         const pusher = create_pusher_server();
         console.log(this.instance.id);
+        const chipUpdates = this.instance.has_ended()
+            ? this.instance.current_game_state.players.map((p) =>
+                  prisma.user.update({
+                      where: { id: p.id },
+                      data: { chips: p.chip_amount },
+                  }),
+              )
+            : [];
+
         await Promise.all([
+            ...chipUpdates,
             pusher.triggerBatch(
                 this.instance.current_game_state.players
                     .filter((p) => p.channel)

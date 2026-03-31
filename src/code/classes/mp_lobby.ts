@@ -88,6 +88,7 @@ export class MPLobby {
             users: this.users.map((u) => ({
                 id: u.id,
                 name: u.name,
+                image: u.image,
             })),
             blindIndex: this.blindIndex,
             channel: this.channel,

@@ -18,6 +18,7 @@ import WarnClose from "../../../components/warnclose";
 import { TableOld } from "../../../components/table_old";
 import { Avatar, Button, Spinner } from "@nextui-org/react";
 import { IoCaretForward } from "react-icons/io5";
+import { Input } from "@nextui-org/react";
 type Comparator<T> = (prev: T, next: T) => boolean;
 
 function useConditionalMemo<T>(
@@ -37,7 +38,6 @@ function useConditionalMemo<T>(
 
     return value;
 }
-7;
 
 function Lobby() {
     const router = useRouter();
@@ -169,12 +169,19 @@ function LobbyPage({ lobby }: { lobby: VisualLobbyState }) {
 
 function LobbyWaitPage({ lobby }: { lobby: VisualLobbyState }) {
     const requestGameStart = api.lobby.requestGameStart.useMutation();
+    const { data: session } = useSession();
+    const isOwner = session?.user?.id === lobby.ownerId;
+    const canStart =
+        !!lobby.startAt ||
+        (lobby.access === "private" &&
+            isOwner &&
+            lobby.users.length >= player_start_amount);
     return (
         <div className="flex h-full flex-col justify-between p-8">
             <p className="text-gray-500">Lobby - {lobby.name ?? lobby.id}</p>
             <div className="flex justify-evenly">
                 <div>
-                    <LobbySettings></LobbySettings>
+                    <LobbySettings lobby={lobby} isOwner={isOwner} />
                 </div>
                 <div className="flex flex-col gap-4">
                     <h2 className="text-center text-3xl font-bold">Players</h2>
@@ -182,7 +189,7 @@ function LobbyWaitPage({ lobby }: { lobby: VisualLobbyState }) {
                         {lobby.users.map((user) => (
                             <Corners key={user.id}>
                                 <div className="flex items-center gap-2 p-4">
-                                    <Avatar></Avatar>
+                                    <Avatar src={user.image ?? "/favicon.ico"}></Avatar>
                                     {user.id === lobby.ownerId && (
                                         <span className="font-bold text-red-500">
                                             Owner
@@ -199,6 +206,8 @@ function LobbyWaitPage({ lobby }: { lobby: VisualLobbyState }) {
                 <Button
                     className="p-12 px-24 text-2xl font-black"
                     color="primary"
+                    isDisabled={!canStart}
+                    onClick={() => requestGameStart.mutate()}
                 >
                     Start
                     <IoCaretForward size={100}></IoCaretForward>
@@ -244,28 +253,53 @@ function Corners({ children }: { children: ReactNode }) {
     );
 }
 
-function LobbySettings() {
+function LobbySettings({
+    lobby,
+    isOwner,
+}: {
+    lobby: VisualLobbyState;
+    isOwner: boolean;
+}) {
+    const [name, setName] = useState(lobby.name ?? "");
+    const updateName = api.lobby.updateLobbyName.useMutation();
+
     return (
         <div>
             <h2 className="text-center text-3xl font-bold">Settings</h2>
-            <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-4 pt-4">
                 <div className="flex flex-col gap-2">
-                    <label htmlFor="start_amount">Starting amount</label>
-                    <input
-                        type="number"
-                        name="start_amount"
-                        id="start_amount"
-                        defaultValue={player_start_amount}
-                    />
+                    <label className="text-sm font-medium">Lobby Name</label>
+                    {isOwner ? (
+                        <div className="flex gap-2">
+                            <Input
+                                value={name}
+                                onChange={(e) => setName(e.target.value)}
+                                placeholder="Lobby name..."
+                                size="sm"
+                            />
+                            <Button
+                                size="sm"
+                                color="primary"
+                                isLoading={updateName.isLoading}
+                                onClick={() => updateName.mutate({ name })}
+                                isDisabled={!name.trim()}
+                            >
+                                Save
+                            </Button>
+                        </div>
+                    ) : (
+                        <p className="text-gray-600 dark:text-gray-300">
+                            {lobby.name ?? "Unnamed Lobby"}
+                        </p>
+                    )}
                 </div>
                 <div className="flex flex-col gap-2">
-                    <label htmlFor="start_amount">Starting amount</label>
-                    <input
-                        type="number"
-                        name="start_amount"
-                        id="start_amount"
-                        defaultValue={player_start_amount}
-                    />
+                    <label className="text-sm font-medium">
+                        Min. players to start
+                    </label>
+                    <p className="text-gray-600 dark:text-gray-300">
+                        {player_start_amount}
+                    </p>
                 </div>
             </div>
         </div>

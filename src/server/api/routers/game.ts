@@ -56,7 +56,7 @@ export const gameRouter = createTRPCRouter({
 
     requestGameRestart: protectedProcedure.mutation(async ({ ctx }) => {
         const user = ctx.session.user;
-        const lobby =
+        const playerRecord =
             (await prisma.player.findUnique({
                 where: {
                     id: user.id,
@@ -69,22 +69,52 @@ export const gameRouter = createTRPCRouter({
                                     user: true,
                                 },
                             },
+                            lobby: true,
                         },
                     },
                 },
-            })) ?? panic("Lobby not found");
-        if (!lobby.game.restartAt) {
+            })) ?? panic("Player not found");
+        if (!playerRecord.game.restartAt) {
             throw new Error("Restart not scheduled");
         }
-        if (!isNonEmptyArray(lobby.game.players)) {
+        if (!isNonEmptyArray(playerRecord.game.players)) {
             throw new Error("No players in game");
         }
-        console.log(lobby.id, lobby.game.id);
+
+        const { lobby } = playerRecord.game;
+        const blindIndex = lobby?.blindIndex ?? 0;
+        const playerCount = playerRecord.game.players.length;
+
+        // Rotate players so blinds move each round
+        const rotated = [
+            ...playerRecord.game.players.slice(blindIndex % playerCount),
+            ...playerRecord.game.players.slice(0, blindIndex % playerCount),
+        ];
+
+        if (!isNonEmptyArray(rotated)) {
+            throw new Error("No players after rotation");
+        }
+
+        console.log(playerRecord.id, playerRecord.game.id);
+
         const generated_game = MPGameState.generate(
-            lobby.game.id,
-            lobby.game.players.map((p) => new MPUser(p.user)),
+            playerRecord.game.id,
+            rotated.map((p) => {
+                const mpUser = new MPUser(p.user);
+                mpUser.chips = p.chip_amount;
+                return mpUser;
+            }),
             "texas_holdem",
         );
+
+        // Increment blindIndex for next round
+        if (lobby) {
+            await prisma.lobby.update({
+                where: { id: lobby.id },
+                data: { blindIndex: blindIndex + 1 },
+            });
+        }
+
         await generated_game.distribute();
     }),
 

@@ -82,10 +82,20 @@ function closestPointOnSegmentWithDistance(
     P: Point,
     d: number,
 ): Point {
-    const AB = {
-        x: B.x - A.x,
-        y: B.y - A.y
-    };
+    const AB = { x: B.x - A.x, y: B.y - A.y };
+    const AP = { x: P.x - A.x, y: P.y - A.y };
+    const ab2 = AB.x * AB.x + AB.y * AB.y;
+    const t = ab2 === 0 ? 0 : Math.max(0, Math.min(1, (AP.x * AB.x + AP.y * AB.y) / ab2));
+    const Q = { x: A.x + t * AB.x, y: A.y + t * AB.y };
+    const QP = { x: P.x - Q.x, y: P.y - Q.y };
+    const len = Math.sqrt(QP.x * QP.x + QP.y * QP.y);
+    if (len === 0) {
+        const perpLen = Math.sqrt(AB.x * AB.x + AB.y * AB.y);
+        return perpLen === 0
+            ? Q
+            : { x: Q.x + (-AB.y / perpLen) * d, y: Q.y + (AB.x / perpLen) * d };
+    }
+    return { x: Q.x + (QP.x / len) * d, y: Q.y + (QP.y / len) * d };
 }
 
 function calculate_offsets(

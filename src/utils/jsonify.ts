@@ -16,6 +16,7 @@ import type {
     ZodString,
     ZodTuple,
     ZodType,
+    ZodTypeAny,
     ZodUnion,
 } from "zod";
 import { ZodFirstPartyTypeKind, z } from "zod";
@@ -51,11 +52,7 @@ type JsonifiedType<T extends ZodType<any, any, any>> = T extends z.ZodString
     : T extends z.ZodObject<infer P>
     ? z.ZodObject<{ [K in keyof P]: JsonifiedType<P[K]> }>
     : T extends z.ZodUnion<infer U>
-    ? z.ZodUnion<
-          U extends ZodType<any, any, any>[]
-              ? { [K in keyof U]: JsonifiedType<U[K]> }
-              : never
-      >
+    ? z.ZodUnion<JsonifiedUnionMembers<U>>
     : T extends z.ZodIntersection<infer A, infer B>
     ? z.ZodIntersection<JsonifiedType<A>, JsonifiedType<B>>
     : T extends z.ZodTuple<infer Items>
@@ -93,6 +90,12 @@ type JsonifiedType<T extends ZodType<any, any, any>> = T extends z.ZodString
     : T extends z.ZodCatch<infer C>
     ? z.ZodCatch<JsonifiedType<C>>
     : never; // Catch can't be reliably serialized
+
+type JsonifiedUnionMembers<U extends readonly ZodType<any, any, any>[]> = {
+    [K in keyof U]: JsonifiedType<U[K]>;
+} extends infer R extends readonly [ZodTypeAny, ...ZodTypeAny[]]
+    ? R
+    : never;
 
 type JsonifiedTuple<T extends readonly ZodType<any, any, any>[]> = {
     [P in keyof T]: T[P] extends ZodType<any, any, any>

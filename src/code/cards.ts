@@ -1,4 +1,4 @@
-import { panic, typed_entries } from "functional-utilities";
+import { isNonEmptyArray, panic, typed_entries } from "functional-utilities";
 import { max, maxBy, sortBy, uniq } from "lodash-es";
 import { CardIdsSchema } from "./card_tuple";
 
@@ -83,6 +83,22 @@ function sort_cards_by_rank(cards: CardId[]): CardId[] {
     return sortBy(cards, (card) => get_card_score(card));
 }
 
+// Encodes an ordered list of tie-break ranks (most significant first, each
+// 2-14) into a single comparable integer, base 15 so a single rank (max 14)
+// never carries into the next "digit". Scores are only ever compared
+// between hands of the same combination, so this doesn't need to be
+// comparable across combination types.
+function pack_score(ranks: number[]): number {
+    return ranks.reduce((acc, r) => acc * 15 + r, 0);
+}
+
+function top_n_scores(cards: CardId[], n: number): number[] {
+    return sort_cards_by_rank(cards)
+        .reverse()
+        .slice(0, n)
+        .map(get_card_score);
+}
+
 function longest_consecutive_sequence(arr: number[]): number[] {
     // return the longest consecutive sequence in the array
     // e.g. [1, 2, 3, 5, 6, 7, 9, 10, 11] -> [9, 10, 11]
@@ -128,38 +144,49 @@ function rank_evaluate(rank_amounts: number[]): CombinationEvaluator {
     // three_of_a_kind is [3]
     // full_house is [3, 2] and so on
 
-    const sorted_rank_amounts = sortBy(rank_amounts);
+    // Largest group requirement first. A group of 3 also satisfies a
+    // requirement of 2, so a full house ([3, 2]) must claim its
+    // three-of-a-kind before its pair - otherwise a hand like KKK55 would
+    // greedily claim the Kings as the "pair" (highest-ranked group with at
+    // least 2 cards) and then fail to find a three-of-a-kind among what's
+    // left, missing the full house entirely.
+    const sorted_rank_amounts = sortBy(rank_amounts, (n) => -n);
     return (cards: CardId[]) => {
-        const ranks = split_into_ranks(cards);
-        const remaining_sorted_ranks = sortBy(
-            typed_entries(ranks),
-            ([, cards]) => cards.length,
-        );
-        let score = 0;
+        let remaining_ranks = typed_entries(split_into_ranks(cards));
+        const claimed_ranks: number[] = [];
+
         for (const rank_amount of sorted_rank_amounts) {
-            const valid_ranks = remaining_sorted_ranks
-                .map((v, i) => [i, v] as const)
-                .filter(([, entry]) => entry[1].length >= rank_amount);
-            if (valid_ranks.length === 0) {
+            const valid_ranks = remaining_ranks.filter(
+                ([, group]) => group.length >= rank_amount,
+            );
+            if (!isNonEmptyArray(valid_ranks)) {
                 return {
                     type: "none",
                 };
             }
-            const best_rank =
-                maxBy(
-                    valid_ranks.map(
-                        (v) =>
-                            [v[0], get_rank_score(v[1][0])] as [number, number],
-                    ),
-                    ([, score]) => score,
-                ) ?? panic("No best rank");
-            remaining_sorted_ranks.splice(best_rank[0], 1);
-            score += best_rank[1] * rank_amount;
+            const best =
+                maxBy(valid_ranks, ([rank]) => get_rank_score(rank)) ??
+                panic("No best rank");
+            claimed_ranks.push(get_rank_score(best[0]));
+            remaining_ranks = remaining_ranks.filter(
+                ([rank]) => rank !== best[0],
+            );
         }
+
+        // Kickers: the highest remaining single cards, enough to round the
+        // hand out to 5 cards total, so hands with the same primary
+        // group(s) are still ranked correctly against each other.
+        const used_card_count = sorted_rank_amounts.reduce((a, b) => a + b, 0);
+        const kicker_count = Math.max(0, 5 - used_card_count);
+        const kickers = sortBy(
+            remaining_ranks.map(([rank]) => get_rank_score(rank)),
+        )
+            .reverse()
+            .slice(0, kicker_count);
 
         return {
             type: "some",
-            score,
+            score: pack_score([...claimed_ranks, ...kickers]),
         };
     };
 }
@@ -188,7 +215,7 @@ export const combinations = [
             }
             return {
                 type: "some",
-                score: max(cards.map(get_card_score)) ?? panic("No cards"),
+                score: pack_score(top_n_scores(cards, 5)),
             };
         },
         base_score: 1,
@@ -237,20 +264,20 @@ export const combinations = [
             const valid_suits = Object.values(suits).filter(
                 (cards) => cards.length >= 5,
             );
-            if (valid_suits.length === 0) {
+            if (!isNonEmptyArray(valid_suits)) {
                 return {
                     type: "none",
                 };
             }
-            const sorted_suits = sortBy(valid_suits, (cards) =>
-                get_card_score(cards[0] ?? panic("No cards")),
-            );
-            const combination_cards = sorted_suits[0]?.slice(0, 5);
+            // Can't actually happen with a 7-card hand (2 hole + 5 board),
+            // but pick the best-ranked suit if it somehow could.
+            const best_suit =
+                maxBy(valid_suits, (suit_cards) =>
+                    pack_score(top_n_scores(suit_cards, 5)),
+                ) ?? panic("No cards");
             return {
                 type: "some",
-                score: get_card_score(
-                    combination_cards?.[0] ?? panic("No cards"),
-                ),
+                score: pack_score(top_n_scores(best_suit, 5)),
             };
         },
         base_score: 6,
@@ -375,5 +402,5 @@ export function get_combination(cards: CardId[]): CombinationResult {
 }
 
 export function filter_cards(cards: (CardId | "hidden")[]): CardId[] {
-    return cards.filter((card) => card !== "hidden") as CardId[];
+    return cards.filter((card): card is CardId => card !== "hidden");
 }

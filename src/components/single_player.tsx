@@ -1,5 +1,5 @@
 import type { PlayerAction } from "../code/game_data";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { v4 } from "uuid";
 import { SPGameState } from "../code/classes/sp_game_state";
 import { type NonEmptyArray, at } from "functional-utilities";
@@ -44,6 +44,7 @@ function SinglePlayer({ id }: { id: string }) {
     const spGameState = useRef<SPGameState>(
         SPGameState.generate(id, start_user_data, "texas_holdem"),
     );
+    const [gameOver, setGameOver] = useState(false);
 
     const current_player =
         spGameState.current.instance.current_game_state.awaited_players()[0] ??
@@ -75,7 +76,7 @@ function SinglePlayer({ id }: { id: string }) {
             }
             rerender();
         },
-        [current_player, spGameState],
+        [current_player, spGameState, rerender],
     );
 
     useEffect(() => {
@@ -92,6 +93,18 @@ function SinglePlayer({ id }: { id: string }) {
         }
     }, [spGameState, action_handler]);
 
+    if (gameOver) {
+        const winner = spGameState.current.instance.current_game_state.players.find(
+            (p) => p.get_chip_amount() > 0,
+        );
+        return (
+            <div className="flex h-full flex-col items-center justify-center gap-4 text-3xl">
+                <p>Game over!</p>
+                {winner ? <p>{winner.get_name()} wins the table.</p> : null}
+            </div>
+        );
+    }
+
     return (
         <>
             <TableOld
@@ -100,7 +113,10 @@ function SinglePlayer({ id }: { id: string }) {
                     current_player.get_pid(),
                 )}
                 restart_action={() => {
-                    spGameState.current.restart();
+                    const restarted = spGameState.current.restart();
+                    if (!restarted) {
+                        setGameOver(true);
+                    }
                     rerender();
                 }}
             />

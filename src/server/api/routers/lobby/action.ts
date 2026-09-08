@@ -4,8 +4,8 @@ import { prisma } from "../../../db";
 import { player_max_amount } from "../../../../code/constants";
 import { v4 } from "uuid";
 import { MPLobby } from "../../../../code/classes/mp_lobby";
-import { Prisma } from "@prisma/client";
-import { User } from "next-auth";
+import { type Prisma } from "@prisma/client";
+import { type User } from "next-auth";
 import { lobby_ready } from "./ready";
 import dayjs from "dayjs";
 
@@ -48,7 +48,7 @@ async function handleJoinById(
         throw new Error("Lobby with provided ID not found.");
     }
 
-    await tx.lobby.update({
+    return await tx.lobby.update({
         where: { id: existingLobby.id },
         data: {
             users: {
@@ -63,8 +63,6 @@ async function handleJoinById(
         },
         include: { users: true },
     });
-
-    return existingLobby;
 }
 
 async function handleJoinPublic(tx: Prisma.TransactionClient, user: User) {

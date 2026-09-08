@@ -24,12 +24,25 @@ export const VisualPlayerStateSchema = z.object({
 
 export type VisualPlayerState = z.infer<typeof VisualPlayerStateSchema>;
 
+export const HandWinnerSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    amount: z.number(),
+    combination: z.string().optional(),
+});
+
+export type HandWinner = z.infer<typeof HandWinnerSchema>;
+
 export const VisualGameStateSchema = z.object({
     id: z.string(),
     centerCards: z.array(VisualCardSchema),
     pot: z.number(),
     players: VisualPlayerStateSchema.array(),
     restartAt: z.number().optional(),
+    // Who won the hand that just ended and how much, so the table can show
+    // a winner announcement instead of just silently counting down to the
+    // next hand.
+    lastWinners: z.array(HandWinnerSchema).optional(),
 });
 
 export type VisualGameState = z.infer<typeof VisualGameStateSchema>;

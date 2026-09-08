@@ -27,6 +27,7 @@ export class MPPlayer implements Player, PrismaPlayer {
     state: PlayerState;
     chip_amount: number;
     bet: number;
+    total_bet: number;
     gameId: string;
     had_turn: boolean;
     name: string;
@@ -42,6 +43,7 @@ export class MPPlayer implements Player, PrismaPlayer {
             prismaPlayer.state,
             prismaPlayer.chip_amount,
             prismaPlayer.bet,
+            prismaPlayer.total_bet,
             prismaPlayer.gameId,
             prismaPlayer.had_turn,
             prismaPlayer.user.name,
@@ -56,6 +58,7 @@ export class MPPlayer implements Player, PrismaPlayer {
         state: PlayerState,
         chip_amount: number,
         bet: number,
+        total_bet: number,
         gameId: string,
         had_turn: boolean,
         name: string,
@@ -67,6 +70,7 @@ export class MPPlayer implements Player, PrismaPlayer {
         this.state = state;
         this.chip_amount = chip_amount;
         this.bet = bet;
+        this.total_bet = total_bet;
         this.gameId = gameId;
         this.had_turn = had_turn;
         this.name = name;
@@ -101,8 +105,20 @@ export class MPPlayer implements Player, PrismaPlayer {
         this.bet = amount;
     }
 
+    get_total_bet(): number {
+        return this.total_bet;
+    }
+
+    update_total_bet(amount: number): void {
+        this.total_bet = amount;
+    }
+
     fold(): void {
         this.state = "folded";
+    }
+
+    set_all_in(): void {
+        this.state = "allin";
     }
 
     get_cards(): [CardId, CardId] {
@@ -147,6 +163,12 @@ export class MPGameState implements GameState<MPPlayer> {
                 variant: GameVariantsSchema.parse(prisma_game.variant),
             }),
             restartAt: prisma_game.restartAt ?? undefined,
+            // Not persisted to the database, so a freshly reconstructed
+            // instance (e.g. after another player's action, or a page
+            // reload) won't have the winner announcement from the hand
+            // that just ended - only the client that was connected when it
+            // happened gets it live over Pusher. Cosmetic-only limitation.
+            last_payouts: undefined,
             events,
         });
         return new MPGameState(instance);
@@ -173,6 +195,7 @@ export class MPGameState implements GameState<MPPlayer> {
                     data.state,
                     user.chips,
                     data.bet,
+                    data.total_bet,
                     game_id,
                     data.had_turn,
                     user.name,
@@ -233,6 +256,7 @@ export class MPGameState implements GameState<MPPlayer> {
                                         state: p.state,
                                         chip_amount: p.chip_amount,
                                         bet: p.bet,
+                                        total_bet: p.total_bet,
                                         had_turn: p.had_turn,
                                     },
                                 }),

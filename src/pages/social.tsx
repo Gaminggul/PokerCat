@@ -23,10 +23,13 @@ function FriendSearch() {
         { query },
         { enabled: query.length >= 2 },
     );
-    const addFriend = api.user.addFriend.useMutation({
-        onSuccess: () => setQuery(""),
-    });
     const friendsQuery = api.user.getFriends.useQuery();
+    const addFriend = api.user.addFriend.useMutation({
+        onSuccess: () => {
+            setQuery("");
+            void friendsQuery.refetch();
+        },
+    });
     const friendIds = new Set(friendsQuery.data?.map((f) => f.id) ?? []);
 
     return (

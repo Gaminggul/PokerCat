@@ -58,8 +58,15 @@ function Lobby() {
         },
     );
 
-    const { data: session } = useSession({ required: true });
+    useSession({ required: true });
     const channel = useChannel(channel_name);
+
+    // The user's own private/presence channel. Subscribing to it as soon as
+    // the lobby page is open (not just once a hand starts) lets the Pusher
+    // "channel_vacated" webhook detect a disconnect even while still
+    // waiting in the lobby, and keeps their presence alive during play too.
+    const myChannelIdQuery = api.game.getChannelId.useQuery();
+    const myChannel = useChannel(myChannelIdQuery.data ?? undefined);
 
     useEffect(() => {
         if (channel) {
@@ -78,17 +85,16 @@ function Lobby() {
     }, [lobby]);
 
     useEffect(() => {
-        if (channel) {
-            channel.unbind("ping");
-            channel.bind("ping", (id: string) => {
-                if (id !== session?.user?.id) {
-                    return;
-                }
-                console.log("Pong");
-                pongMutation.mutate();
-            });
+        // A live subscription to our own channel means we're connected -
+        // clear any disconnect timeout the server may have started for us
+        // (e.g. from a brief network blip or a page navigation that
+        // resubscribed the channel), so it doesn't fire and remove us
+        // anyway a few seconds later.
+        if (myChannel) {
+            pongMutation.mutate();
         }
-    }, [channel, session?.user?.id, pongMutation]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [myChannel]);
 
     useEffect(() => {
         let schedule_update = false;

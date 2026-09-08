@@ -2,24 +2,36 @@ import {
     type NonEmptyArray,
     isNonEmptyArray,
     panic,
-    pipe,
 } from "functional-utilities";
-import { get_combination, type CardId } from "../cards";
-import type { PlayerAction, VisualGameState } from "../game_data";
-import { cloneDeep, max } from "lodash-es";
+import { get_combination, type CardId, type CombinationId } from "../cards";
+import type { HandWinner, PlayerAction, VisualGameState } from "../game_data";
+import { cloneDeep, max, uniq } from "lodash-es";
 import type { Player } from "../interfaces/player";
 import { create_deck } from "../create_deck";
 import dayjs from "dayjs";
 import { z } from "zod";
 import type { GetProperties } from "../../utils/get_properties";
-import { PlayerState } from "@prisma/client";
+import { type PlayerState } from "@prisma/client";
 
 export type NewPlayerData = {
     bet: number;
+    total_bet: number;
     card1: CardId;
     card2: CardId;
     state: PlayerState;
     had_turn: boolean;
+};
+
+// One winning share of a hand: `player` receives `amount` chips. Split out
+// from get_winners() so side pots (players who went all-in for different
+// amounts) are paid out fairly instead of splitting the whole pot evenly
+// among every winner regardless of how much each of them put in.
+export type Payout<P extends Player> = {
+    player: P;
+    amount: number;
+    // The best hand this player showed down, if this payout came from
+    // winning a showdown (undefined if everyone else folded).
+    combination?: CombinationId;
 };
 
 export const GameVariantsSchema = z.union([
@@ -55,14 +67,12 @@ export class PureGameState<P extends Player> {
     ): PureGameState<P> {
         const deck = create_deck();
         const small_blind_value = 5;
-        const players = users.map((user, i) =>
+        const players = users.map((user) =>
             init_player(user, {
-                bet:
-                    i === 0
-                        ? small_blind_value
-                        : i === 1
-                        ? small_blind_value * 2
-                        : 0,
+                // Blinds are posted below, capped to what each player can
+                // actually afford (short-stacked players go all-in for less).
+                bet: 0,
+                total_bet: 0,
                 //hand: ["spades_10", "hearts_9"],
                 card1: deck.pop() ?? panic("No more cards"),
                 card2: deck.pop() ?? panic("No more cards"),
@@ -70,6 +80,23 @@ export class PureGameState<P extends Player> {
                 had_turn: false,
             } satisfies NewPlayerData),
         );
+
+        players.forEach((p, i) => {
+            const desired_bet =
+                i === 0
+                    ? small_blind_value
+                    : i === 1
+                    ? small_blind_value * 2
+                    : 0;
+            if (desired_bet === 0) {
+                return;
+            }
+            const bet = Math.min(desired_bet, p.get_chip_amount());
+            p.update_current_bet(bet);
+            if (bet > 0 && bet === p.get_chip_amount()) {
+                p.set_all_in();
+            }
+        });
 
         const centerCards: CardId[] = deck.splice(0, 5);
         // [
@@ -106,6 +133,14 @@ export class PureGameState<P extends Player> {
         return this.players.filter((p) => this.is_active(p.get_pid()));
     }
 
+    // Players still in contention for the pot: everyone who hasn't folded,
+    // including players who are all-in (they can't act anymore, but they
+    // can still win). Unlike active_players(), this must NOT be used to
+    // decide whose turn it is.
+    showdown_players(): P[] {
+        return this.players.filter((p) => p.get_state() !== "folded");
+    }
+
     min_bet(): number {
         return max(this.active_players().map((p) => p.get_current_bet())) ?? 0;
     }
@@ -120,7 +155,7 @@ export class PureGameState<P extends Player> {
     action(
         action: PlayerAction,
         pid: string,
-        on_end: (winners: NonEmptyArray<P>) => void,
+        on_end: (payouts: NonEmptyArray<Payout<P>>) => void,
     ): PureGameState<P> {
         if (this.variant === "texas_holdem") {
             const current_player = this.awaited_players()[0];
@@ -141,16 +176,28 @@ export class PureGameState<P extends Player> {
     force_action(
         action: PlayerAction,
         pid: string,
-        on_end: (winners: NonEmptyArray<P>) => void,
+        on_end: (payouts: NonEmptyArray<Payout<P>>) => void,
     ): PureGameState<P> {
         const new_state = this.clone();
         const p = new_state.get_player(pid) ?? panic("Invalid Player id");
         if (action.type === "bet") {
-            if (action.bet < new_state.min_bet()) {
+            if (!Number.isInteger(action.bet) || action.bet < 0) {
+                throw new Error("Invalid bet amount");
+            }
+            if (action.bet > p.get_chip_amount()) {
+                throw new Error("Bet exceeds available chips");
+            }
+            // A bet below the table minimum is only allowed if it puts the
+            // player all-in (they don't have enough chips to match it).
+            const is_all_in = action.bet === p.get_chip_amount();
+            if (action.bet < new_state.min_bet() && !is_all_in) {
                 throw new Error("Bet too low");
             }
             p.set_had_turn(true);
             p.update_current_bet(action.bet);
+            if (is_all_in) {
+                p.set_all_in();
+            }
         } else if (action.type === "fold") {
             p.fold();
         }
@@ -164,6 +211,7 @@ export class PureGameState<P extends Player> {
         new_state.players.forEach((p) => {
             new_state.pot += p.get_current_bet();
             p.update_chip_amount(p.get_chip_amount() - p.get_current_bet());
+            p.update_total_bet(p.get_total_bet() + p.get_current_bet());
             p.update_current_bet(0);
             p.set_had_turn(false);
         });
@@ -178,44 +226,135 @@ export class PureGameState<P extends Player> {
             new_state.active_players().length <= 1
         ) {
             new_state.centerRevealAmount = 5;
-            on_end(this.get_winners());
+            // Must use new_state here, not this: new_state has this action's
+            // fold/bet applied and the pot/chip_amount updates from the loop
+            // above, while `this` is the pre-action snapshot.
+            on_end(new_state.get_payouts());
         }
 
         return new_state;
     }
 
-    get_winners(): NonEmptyArray<P> {
-        let possible_winners = this.active_players().map((p) => ({
-            player: p,
-            combination: pipe(
-                get_combination(p.get_cards().concat(this.centerCards)),
-                (v) => {
-                    if (v.type === "none") {
-                        return { base_score: 0, score: 0 };
-                    } else {
-                        return v;
-                    }
-                },
-            ),
-        }));
-        if (!isNonEmptyArray(possible_winners)) {
+    /**
+     * Splits the pot into side pots and pays each one out to the best
+     * hand(s) among the players eligible to win it, so a player who went
+     * all-in for less than everyone else only competes for the chips they
+     * actually matched.
+     *
+     * Standard side-pot algorithm: sort players by how much they've put in
+     * this hand (total_bet); each distinct contribution level forms a
+     * "layer" worth (level - previous level) * (number of players who
+     * contributed at least that much). Only non-folded players who reached
+     * that level can win that layer.
+     */
+    get_payouts(): NonEmptyArray<Payout<P>> {
+        const strengths = new Map<
+            string,
+            { base_score: number; score: number; combination?: CombinationId }
+        >();
+        for (const p of this.showdown_players()) {
+            const combination = get_combination(
+                p.get_cards().concat(this.centerCards),
+            );
+            strengths.set(
+                p.get_pid(),
+                combination.type === "none"
+                    ? { base_score: 0, score: 0 }
+                    : combination,
+            );
+        }
+
+        const contributors = this.players
+            .filter((p) => p.get_total_bet() > 0)
+            .map((p) => ({
+                player: p,
+                contributed: p.get_total_bet(),
+                folded: p.get_state() === "folded",
+            }));
+        const levels = uniq(contributors.map((c) => c.contributed)).sort(
+            (a, b) => a - b,
+        );
+
+        const payouts = new Map<string, Payout<P>>();
+        const add_payout = (player: P, amount: number) => {
+            if (amount <= 0) {
+                return;
+            }
+            const existing = payouts.get(player.get_pid());
+            if (existing) {
+                existing.amount += amount;
+            } else {
+                payouts.set(player.get_pid(), {
+                    player,
+                    amount,
+                    combination: strengths.get(player.get_pid())?.combination,
+                });
+            }
+        };
+
+        let previous_level = 0;
+        for (const level of levels) {
+            const layer_contributors = contributors.filter(
+                (c) => c.contributed >= level,
+            );
+            const layer_amount =
+                (level - previous_level) * layer_contributors.length;
+            previous_level = level;
+            if (layer_amount <= 0) {
+                continue;
+            }
+
+            let eligible = layer_contributors.filter((c) => !c.folded);
+            if (!isNonEmptyArray(eligible)) {
+                // Nobody who could contest this layer is still in the hand
+                // (shouldn't normally happen). Refund it to whoever put it
+                // in rather than losing it.
+                layer_contributors.forEach((c) =>
+                    add_payout(c.player, level - previous_level),
+                );
+                continue;
+            }
+
+            const best_base =
+                max(
+                    eligible.map(
+                        (c) => strengths.get(c.player.get_pid())?.base_score ?? 0,
+                    ),
+                ) ?? 0;
+            eligible = eligible.filter(
+                (c) =>
+                    (strengths.get(c.player.get_pid())?.base_score ?? 0) ===
+                    best_base,
+            );
+            const best_score =
+                max(
+                    eligible.map(
+                        (c) => strengths.get(c.player.get_pid())?.score ?? 0,
+                    ),
+                ) ?? 0;
+            const layer_winners = eligible.filter(
+                (c) =>
+                    (strengths.get(c.player.get_pid())?.score ?? 0) ===
+                    best_score,
+            );
+
+            const base_share = Math.floor(layer_amount / layer_winners.length);
+            let remainder = layer_amount - base_share * layer_winners.length;
+            layer_winners.forEach((c) => {
+                const share = remainder > 0 ? base_share + 1 : base_share;
+                remainder = Math.max(0, remainder - 1);
+                add_payout(c.player, share);
+            });
+        }
+
+        const result = Array.from(payouts.values());
+        if (!isNonEmptyArray(result)) {
             throw Error(
                 "There are no winners, this means something likely went wrong, voiding the pot: " +
                     JSON.stringify(this, null, 2),
             );
         }
-        const req_base_score =
-            max(possible_winners.map((p) => p.combination.base_score)) ?? 0;
-        possible_winners = possible_winners.filter(
-            (p) => p.combination.base_score >= req_base_score,
-        );
-        const req_score =
-            max(possible_winners.map((p) => p.combination.score)) ?? 0;
-        possible_winners = possible_winners.filter(
-            (p) => p.combination.score >= req_score,
-        );
-
-        return possible_winners.map((v) => v.player) as NonEmptyArray<P>; // Safety: The game state is invalid if there are no active players
+        return result;
     }
 
     is_spectating(pid: string): boolean {
@@ -227,15 +366,20 @@ export class GameInstance<P extends Player> {
     id: string;
     current_game_state: PureGameState<P>;
     restartAt: Date | undefined;
+    // Who won the hand that just ended and how much, for the "winner
+    // announcement" shown while the table counts down to the next hand.
+    // Cleared out whenever a new hand starts.
+    last_payouts: Payout<P>[] | undefined;
     events: {
         on_start: () => void;
-        on_end: (winners: NonEmptyArray<P>) => void;
+        on_end: (payouts: NonEmptyArray<Payout<P>>) => void;
     };
 
     constructor(props: GetProperties<GameInstance<P>>) {
         this.id = props.id;
         this.current_game_state = props.current_game_state;
         this.restartAt = props.restartAt;
+        this.last_payouts = props.last_payouts;
         this.events = props.events;
     }
 
@@ -249,6 +393,7 @@ export class GameInstance<P extends Player> {
         return new GameInstance({
             id: game_id,
             restartAt: undefined,
+            last_payouts: undefined,
             current_game_state: PureGameState.generate(
                 users,
                 variant,
@@ -266,6 +411,7 @@ export class GameInstance<P extends Player> {
         return new GameInstance({
             id: this.id,
             restartAt: undefined,
+            last_payouts: undefined,
             current_game_state: PureGameState.generate(
                 users,
                 this.current_game_state.variant,
@@ -276,10 +422,22 @@ export class GameInstance<P extends Player> {
     }
 
     remove_player(pid: string) {
+        const player = this.current_game_state.get_player(pid);
+        if (!player) {
+            return;
+        }
+        if (player.get_state() === "allin") {
+            // They've already committed every chip they have and can't act
+            // again either way - forcing a fold would just forfeit chips
+            // they're still owed if they end up winning at showdown. Leave
+            // them in; the hand resolves normally without any further input
+            // from them.
+            return;
+        }
         this.current_game_state = this.current_game_state.force_action(
             { type: "fold" },
             pid,
-            (winners) => this.end_game(winners),
+            (payouts) => this.end_game(payouts),
         );
         this.current_game_state.players =
             this.current_game_state.players.filter(
@@ -291,15 +449,15 @@ export class GameInstance<P extends Player> {
         this.current_game_state = this.current_game_state.action(
             action,
             pid,
-            (winners) => this.end_game(winners),
+            (payouts) => this.end_game(payouts),
         );
     }
 
-    end_game(winners: NonEmptyArray<P>): void {
-        const winner_pot = this.current_game_state.pot / winners.length;
-        winners.forEach((p) => {
-            p.update_chip_amount(p.get_chip_amount() + winner_pot);
+    end_game(payouts: NonEmptyArray<Payout<P>>): void {
+        payouts.forEach(({ player, amount }) => {
+            player.update_chip_amount(player.get_chip_amount() + amount);
         });
+        this.last_payouts = payouts;
         this.restartAt = dayjs().add(5, "second").toDate();
     }
 
@@ -341,6 +499,14 @@ export class GameInstance<P extends Player> {
             pot: this.current_game_state.pot,
             id: this.id,
             restartAt: this.restartAt ? this.restartAt.getTime() : undefined,
+            lastWinners: this.last_payouts?.map(
+                ({ player, amount, combination }): HandWinner => ({
+                    id: player.get_pid(),
+                    name: player.get_name(),
+                    amount,
+                    combination,
+                }),
+            ),
         };
     }
 }

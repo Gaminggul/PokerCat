@@ -33,7 +33,27 @@ export async function disconnect_user(user_id: string) {
         console.log("User not in a lobby");
         return;
     }
+    const was_in_game = !!lobby.game?.players.some((p) => p.id === user_id);
+
     const mplobby = new MPLobby(lobby);
     mplobby.remove_user(user_id);
+
+    // Persist the removal: MPLobby.distribute() only broadcasts the
+    // in-memory state and syncs remaining players' game data, it never
+    // touches the Lobby<->User relation or deletes the departing player's
+    // row, so without this the user would reappear next time the lobby or
+    // game is reloaded from the database.
+    if (was_in_game) {
+        await prisma.player.delete({ where: { id: user_id } }).catch(() => {
+            // Row may already be gone (e.g. removed by a concurrent request).
+        });
+    }
+    await prisma.lobby.update({
+        where: { id: lobby.id },
+        data: {
+            users: { disconnect: { id: user_id } },
+        },
+    });
+
     await mplobby.distribute();
 }

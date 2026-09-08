@@ -1,6 +1,6 @@
 import { signOut, useSession } from "next-auth/react";
 import Link from "next/link";
-import { ReactNode } from "react";
+import { type ReactNode } from "react";
 import { noop } from "functional-utilities";
 import { Avatar } from "@nextui-org/react";
 import DarkModeToggle from "./dark_mode_toggle";

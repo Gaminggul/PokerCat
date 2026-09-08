@@ -4,10 +4,10 @@ import type { GameState, Player } from "../interfaces/player";
 import { CardIdSchema } from "../card_tuple";
 import { type CardId } from "../cards";
 import type { PlayerAction } from "../game_data";
-import type { NonEmptyArray } from "functional-utilities";
+import { type NonEmptyArray, isNonEmptyArray } from "functional-utilities";
 import { type BotConfig } from "../bot";
 import { type GetProperties } from "../../utils/get_properties";
-import { PlayerState } from "@prisma/client";
+import { type PlayerState } from "@prisma/client";
 
 export class SPPlayer implements Player {
     id: string;
@@ -16,6 +16,7 @@ export class SPPlayer implements Player {
     state: PlayerState;
     chip_amount: number;
     bet: number;
+    total_bet: number;
     gameId: string;
     had_turn: boolean;
     name: string;
@@ -28,6 +29,7 @@ export class SPPlayer implements Player {
         this.state = data.state;
         this.chip_amount = data.chip_amount;
         this.bet = data.bet;
+        this.total_bet = data.total_bet;
         this.gameId = data.gameId;
         this.had_turn = data.had_turn;
         this.name = data.name;
@@ -62,8 +64,20 @@ export class SPPlayer implements Player {
         this.bet = amount;
     }
 
+    get_total_bet(): number {
+        return this.total_bet;
+    }
+
+    update_total_bet(amount: number): void {
+        this.total_bet = amount;
+    }
+
     fold(): void {
         this.state = "folded";
+    }
+
+    set_all_in(): void {
+        this.state = "allin";
     }
 
     get_cards(): [CardId, CardId] {
@@ -117,6 +131,7 @@ export class SPGameState implements GameState<SPPlayer> {
                     state: data.state,
                     chip_amount: user.chips,
                     bet: data.bet,
+                    total_bet: data.total_bet,
                     gameId: game_id,
                     had_turn: data.had_turn,
                     name: user.name,
@@ -127,9 +142,24 @@ export class SPGameState implements GameState<SPPlayer> {
         return new SPGameState(new_instance);
     }
 
-    restart() {
-        this.instance.restart(
-            this.instance.current_game_state.players,
+    /**
+     * Starts the next hand. Returns false (and leaves the finished hand's
+     * state untouched) if fewer than two players still have chips, since a
+     * hand can't be played with less than that.
+     */
+    restart(): boolean {
+        // Rotate players by one seat so blinds move each round, same as
+        // multiplayer (see requestGameRestart), and drop anyone who busted
+        // out (0 chips) - they can no longer post blinds or play a hand.
+        const players = this.instance.current_game_state.players;
+        const rotated = [...players.slice(1), players[0]].filter(
+            (p) => p.get_chip_amount() > 0,
+        );
+        if (!isNonEmptyArray(rotated) || rotated.length < 2) {
+            return false;
+        }
+        this.instance = this.instance.restart(
+            rotated,
             (u, data) =>
                 new SPPlayer({
                     id: u.id,
@@ -138,11 +168,13 @@ export class SPGameState implements GameState<SPPlayer> {
                     state: data.state,
                     chip_amount: u.chip_amount,
                     bet: data.bet,
+                    total_bet: data.total_bet,
                     gameId: this.instance.id,
                     had_turn: data.had_turn,
                     name: u.name,
                     bot: u.bot,
                 }),
         );
+        return true;
     }
 }

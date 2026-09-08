@@ -108,7 +108,6 @@ function calculate_offsets(
         x: bbox.width / 2,
         y: bbox.height / 2,
     };
-    const xy_ratio = bbox.width / bbox.height;
     const smaller = Math.min(bbox.width, bbox.height);
     const xd = bbox.width - smaller;
     const yd = bbox.height - smaller;
@@ -260,6 +259,7 @@ export const TableOld: TableComponent = ({
                                         }
                                         locked={
                                             bet < min_bet ||
+                                            bet > (player?.remainingChips ?? 0) ||
                                             isNaN(parseInt(betInput))
                                         }
                                     >
@@ -301,6 +301,13 @@ export const TableOld: TableComponent = ({
                                     Bet must be at least {min_bet}
                                 </p>
                             ) : null}
+                            {bet > (player?.remainingChips ?? 0) &&
+                            !isNaN(parseInt(betInput)) ? (
+                                <p className="text-red-500">
+                                    You only have {player?.remainingChips ?? 0}{" "}
+                                    chips
+                                </p>
+                            ) : null}
                             {!isNaN(parseInt(betInput)) ? null : (
                                 <p className="text-red-500">
                                     Bet must be a number
@@ -322,16 +329,42 @@ export const TableOld: TableComponent = ({
                 })}
             </div>
             {state.restartAt ? (
-                <div className="absolute flex h-full w-full items-center justify-center bg-black bg-opacity-30 text-8xl">
-                    <Timer
-                        end_time={new Date(state.restartAt)}
-                        on_end={restart_action}
-                    ></Timer>
+                <div className="absolute flex h-full w-full flex-col items-center justify-center gap-4 bg-black bg-opacity-30">
+                    {state.lastWinners && state.lastWinners.length > 0 ? (
+                        <div className="rounded-md bg-slate-800 px-6 py-4 text-center text-white">
+                            {state.lastWinners.map((winner) => (
+                                <p key={winner.id} className="text-2xl">
+                                    <span className="font-bold">
+                                        {winner.name}
+                                    </span>{" "}
+                                    wins {winner.amount} chips
+                                    {winner.combination
+                                        ? ` with ${format_combination(
+                                              winner.combination,
+                                          )}`
+                                        : ""}
+                                </p>
+                            ))}
+                        </div>
+                    ) : null}
+                    <div className="text-8xl text-white">
+                        <Timer
+                            end_time={new Date(state.restartAt)}
+                            on_end={restart_action}
+                        ></Timer>
+                    </div>
                 </div>
             ) : null}
         </div>
     );
 };
+
+function format_combination(combination: string): string {
+    return combination
+        .split("_")
+        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+        .join(" ");
+}
 
 function UiButton({
     onClick,
@@ -369,6 +402,9 @@ function Player({ player }: { player: VisualPlayerState }) {
             <h3>{player.you ? `${player.name} - You` : player.name}</h3>
             <p>Bet: {player.bet}</p>
             <p>Chips: {player.remainingChips}</p>
+            {player.state === "allin" ? (
+                <p className="font-bold text-yellow-400">All In</p>
+            ) : null}
             <div className="flex gap-2">
                 {player.state === "folded" ? (
                     <p>Folded</p>

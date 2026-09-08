@@ -139,6 +139,7 @@ export const lobbyRouter = createTRPCRouter({
                         data: generated_game.instance.current_game_state.players.map(
                             (p) => ({
                                 bet: p.bet,
+                                total_bet: p.total_bet,
                                 card1: p.card1,
                                 card2: p.card2,
                                 chip_amount: p.chip_amount,

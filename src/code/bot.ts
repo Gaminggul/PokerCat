@@ -71,7 +71,7 @@ export function getBotAction(
         // High value combination or medium value with some luck, bet high or raise
         const bet =
             bot.remainingChips > minBet + big_raise
-                ? minBet + big_raise
+                ? Math.round(minBet + big_raise)
                 : bot.remainingChips;
         bot_log(
             `I have a high value combination or got lucky with a medium one. Betting ${bet}`,
@@ -92,7 +92,7 @@ export function getBotAction(
         // Low value combination but lucky, bluff by betting high
         const bet =
             bot.remainingChips > minBet + big_raise
-                ? minBet + big_raise
+                ? Math.round(minBet + big_raise)
                 : bot.remainingChips;
         bot_log(
             `I have a low value combination but feeling lucky. Bluffing with ${bet}`,
@@ -102,8 +102,9 @@ export function getBotAction(
         // Low value combination, fold or check
         const folding =
             bot.bet < minBet && filter_cards(gameState.centerCards).length > 3;
-        const action = folding ? "Folding" : `Checking with bet ${minBet}`;
+        const call_bet = Math.min(minBet, bot.remainingChips);
+        const action = folding ? "Folding" : `Checking with bet ${call_bet}`;
         bot_log(`I have a low value combination. ${action}`);
-        return folding ? { type: "fold" } : { type: "bet", bet: minBet };
+        return folding ? { type: "fold" } : { type: "bet", bet: call_bet };
     }
 }

@@ -1,4 +1,4 @@
-import { NonEmptyArray } from "functional-utilities";
+import { type NonEmptyArray } from "functional-utilities";
 import { player_start_amount } from "../../../../code/constants";
 
 export function lobby_ready<T>(

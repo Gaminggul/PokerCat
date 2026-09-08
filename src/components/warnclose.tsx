@@ -21,23 +21,26 @@ const WarnClose: React.FC<WarnCloseProps> = ({ warning }) => {
     const [targetUrl, setTargetUrl] = React.useState("/"); // This is the URL the user was trying to navigate to when the warning was triggered
     const isNavigating = React.useRef(false);
 
-    const handleRouteChange = (target: string) => {
-        if (isNavigating.current) {
-            return;
-        }
-        router.events.emit("routeChangeError");
-        setTargetUrl(target);
-        onOpen();
-        isNavigating.current = true;
-        throw "Route change paused. Awaiting user confirmation.";
-    };
+    const handleRouteChange = React.useCallback(
+        (target: string) => {
+            if (isNavigating.current) {
+                return;
+            }
+            router.events.emit("routeChangeError");
+            setTargetUrl(target);
+            onOpen();
+            isNavigating.current = true;
+            throw "Route change paused. Awaiting user confirmation.";
+        },
+        [router.events, onOpen],
+    );
 
     React.useEffect(() => {
         router.events.on("routeChangeStart", handleRouteChange);
         return () => {
             router.events.off("routeChangeStart", handleRouteChange);
         };
-    }, []);
+    }, [router.events, handleRouteChange]);
 
     const proceedWithNavigation = async () => {
         await router.push(targetUrl);

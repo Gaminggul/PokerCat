@@ -101,11 +101,12 @@ export class MPLobby {
         if (this.game) {
             this.game.remove_player(user_id);
         }
-        this.users.splice(
-            pipe(
-                this.users.findIndex((u) => u.id === user_id),
-                (v) => (v === -1 ? undefined : v),
-            ) ?? panic("User does not exist"),
-        );
+        const index = pipe(
+            this.users.findIndex((u) => u.id === user_id),
+            (v) => (v === -1 ? undefined : v),
+        ) ?? panic("User does not exist");
+        // Array.splice(start) without a deleteCount removes everything from
+        // `start` to the end of the array, not just the one entry at index.
+        this.users.splice(index, 1);
     }
 }

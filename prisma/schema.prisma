@@ -85,6 +85,10 @@ model Player {
     state       PlayerState
     chip_amount Int
     bet         Int
+    // Total amount this player has put into the pot this hand (across all
+    // betting rounds). Needed to compute side pots correctly when players
+    // have gone all-in for different amounts.
+    total_bet   Int         @default(0)
     game        Game        @relation(fields: [gameId], references: [id], onDelete: Cascade)
     gameId      String
     user        User        @relation(fields: [id], references: [id])

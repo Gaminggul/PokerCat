@@ -6,20 +6,14 @@ import { isNonEmptyArray, panic } from "functional-utilities";
 
 import { MPGameState } from "../../../code/classes/mp_game_state";
 import { MPUser } from "../../../code/classes/mp_user";
+import { ensure_user_channel } from "../../../code/channel";
 
 export const gameRouter = createTRPCRouter({
+    // Not just game-related: this is the user's private/presence channel,
+    // valid as soon as they're logged in (game or no game). Kept on the
+    // game router since that's where existing clients already call it from.
     getChannelId: protectedProcedure.query(async ({ ctx }) => {
-        const user = ctx.session.user;
-        const channel =
-            (
-                await prisma.player.findUnique({
-                    where: {
-                        id: user.id,
-                    },
-                    select: { user: { select: { channel: true } } },
-                })
-            )?.user.channel ?? null;
-        return channel;
+        return ensure_user_channel(ctx.session.user.id);
     }),
 
     getVisualGameState: protectedProcedure.query(async ({ ctx }) => {
@@ -85,14 +79,21 @@ export const gameRouter = createTRPCRouter({
         const blindIndex = lobby?.blindIndex ?? 0;
         const playerCount = playerRecord.game.players.length;
 
-        // Rotate players so blinds move each round
+        // Rotate players so blinds move each round, and drop anyone who
+        // busted out (0 chips) - they can no longer post blinds or play a
+        // hand, and would otherwise be forced into a negative balance.
         const rotated = [
             ...playerRecord.game.players.slice(blindIndex % playerCount),
             ...playerRecord.game.players.slice(0, blindIndex % playerCount),
-        ];
+        ].filter((p) => p.chip_amount > 0);
 
         if (!isNonEmptyArray(rotated)) {
             throw new Error("No players after rotation");
+        }
+        if (rotated.length < 2) {
+            throw new Error(
+                "Not enough players with chips remaining to start another hand",
+            );
         }
 
         console.log(playerRecord.id, playerRecord.game.id);

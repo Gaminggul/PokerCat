@@ -25,6 +25,28 @@ model User {
     lobbyId       String?
     timeout       DateTime?
     channel       String?   @unique
+    // Last time this user's client was seen (heartbeat from any page, or a
+    // lobby pong). Used to show friends an online/offline indicator.
+    lastSeen      DateTime?
+    // Computer-controlled player. Bot users have no accounts/sessions and
+    // exist only for the lifetime of the lobby that spawned them.
+    bot           Boolean   @default(false)
+
+    sentFriendRequests     FriendRequest[] @relation("SentFriendRequests")
+    receivedFriendRequests FriendRequest[] @relation("ReceivedFriendRequests")
+}
+
+model FriendRequest {
+    id        String   @id @default(uuid())
+    from      User     @relation("SentFriendRequests", fields: [fromId], references: [id], onDelete: Cascade)
+    fromId    String
+    to        User     @relation("ReceivedFriendRequests", fields: [toId], references: [id], onDelete: Cascade)
+    toId      String
+    createdAt DateTime @default(now())
+
+    @@unique([fromId, toId])
+    @@index([toId])
+    @@index([fromId])
 }
 
 model Account {

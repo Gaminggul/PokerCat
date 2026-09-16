@@ -11,6 +11,7 @@ export class MPUser {
     chips: number;
     timeout?: Date;
     channel?: string;
+    bot: boolean;
 
     constructor(user: PrismaUser) {
         this.id = user.id;
@@ -23,5 +24,6 @@ export class MPUser {
         this.chips = user.chips;
         this.timeout = user.timeout ?? undefined;
         this.channel = user.channel ?? undefined;
+        this.bot = user.bot;
     }
 }

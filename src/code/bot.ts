@@ -99,11 +99,21 @@ export function getBotAction(
         );
         return { type: "bet", bet: bet };
     } else {
-        // Low value combination, fold or check
+        // Low value combination, fold or call/check
+        const toCall = minBet - bot.bet;
+        // A bet worth a meaningful chunk of the stack behind it isn't worth
+        // calling with nothing, no matter the street - not just late streets
+        // as before, which let bots call huge preflop/flop bluffs with air.
+        const facingBigBet = toCall > 0 && toCall > bot.remainingChips * 0.15;
         const folding =
-            bot.bet < minBet && filter_cards(gameState.centerCards).length > 3;
+            toCall > 0 &&
+            (facingBigBet || filter_cards(gameState.centerCards).length > 3);
         const call_bet = Math.min(minBet, bot.remainingChips);
-        const action = folding ? "Folding" : `Checking with bet ${call_bet}`;
+        const action = folding
+            ? "Folding"
+            : toCall > 0
+              ? `Calling with ${call_bet}`
+              : `Checking with bet ${call_bet}`;
         bot_log(`I have a low value combination. ${action}`);
         return folding ? { type: "fold" } : { type: "bet", bet: call_bet };
     }

@@ -58,6 +58,7 @@ export const VisualLobbyStateSchema = z.object({
             id: z.string(),
             name: z.string(),
             image: z.string().optional(),
+            bot: z.boolean().optional(),
         }),
     ),
     startAt: z.date().optional(),

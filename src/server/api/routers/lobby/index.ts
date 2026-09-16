@@ -8,6 +8,7 @@ import { MPGameState } from "../../../../code/classes/mp_game_state";
 import { MPLobby } from "../../../../code/classes/mp_lobby";
 import { lobbyAction } from "./action";
 import { lobby_ready } from "./ready";
+import { bot_avatar, pick_bot_name, run_bot_turns } from "../../../../code/bots";
 
 export const lobbyRouter = createTRPCRouter({
     pong: protectedProcedure.mutation(async ({ ctx }) => {
@@ -65,16 +66,87 @@ export const lobbyRouter = createTRPCRouter({
             if (!lobby) {
                 throw new Error("No owned lobby found");
             }
-            await prisma.lobby.update({
+            const updated = await prisma.lobby.update({
                 where: { id: lobby.id },
                 data: { name: input.name },
+                include: { users: true },
             });
+            // Broadcast so everyone in the lobby sees the new name immediately.
+            await new MPLobby({ ...updated, game: undefined }).distribute();
         }),
 
     globalRoundReset: protectedProcedure.mutation(async () => {
         // This is a global reset and only temporary
         await prisma.lobby.deleteMany({});
+        // Bot users only make sense inside a lobby; with every lobby gone,
+        // clean them up too (their Player rows went with the cascaded games).
+        await prisma.user.deleteMany({ where: { bot: true } });
     }),
+
+    addBot: protectedProcedure.mutation(async ({ ctx }) => {
+        const userId = ctx.session.user.id;
+        const lobby = await prisma.lobby.findFirst({
+            where: { ownerId: userId },
+            include: { users: true, game: { select: { id: true } } },
+        });
+        if (!lobby) {
+            throw new Error("You don't own a lobby");
+        }
+        if (lobby.access !== "private") {
+            throw new Error("Bots can only be added to private tables");
+        }
+        if (lobby.game) {
+            throw new Error("Can't add bots after the game has started");
+        }
+        if (lobby.users.length >= lobby.size) {
+            throw new Error("The table is full");
+        }
+
+        const name = pick_bot_name(lobby.users.map((u) => u.name));
+        await prisma.user.create({
+            data: {
+                name,
+                bot: true,
+                image: bot_avatar(name),
+                lobby: { connect: { id: lobby.id } },
+            },
+        });
+
+        const updated = await prisma.lobby.findUniqueOrThrow({
+            where: { id: lobby.id },
+            include: { users: true },
+        });
+        await new MPLobby({ ...updated, game: undefined }).distribute();
+    }),
+
+    removeBot: protectedProcedure
+        .input(z.object({ botId: z.string() }))
+        .mutation(async ({ ctx, input }) => {
+            const userId = ctx.session.user.id;
+            const lobby = await prisma.lobby.findFirst({
+                where: { ownerId: userId },
+                include: { users: true, game: { select: { id: true } } },
+            });
+            if (!lobby) {
+                throw new Error("You don't own a lobby");
+            }
+            if (lobby.game) {
+                throw new Error("Can't remove bots after the game has started");
+            }
+            const bot = lobby.users.find(
+                (u) => u.id === input.botId && u.bot,
+            );
+            if (!bot) {
+                throw new Error("Bot not found in your lobby");
+            }
+            await prisma.user.delete({ where: { id: bot.id } });
+
+            const updated = await prisma.lobby.findUniqueOrThrow({
+                where: { id: lobby.id },
+                include: { users: true },
+            });
+            await new MPLobby({ ...updated, game: undefined }).distribute();
+        }),
     requestGameStart: protectedProcedure.mutation(async ({ ctx }) => {
         const userId = ctx.session.user.id;
         const user =
@@ -170,5 +242,7 @@ export const lobbyRouter = createTRPCRouter({
         const game = MPGameState.from_prisma_data(game_data);
         lobby.game = game;
         await lobby.distribute();
+        // If a bot is first to act, play out its turn(s) right away.
+        await run_bot_turns(game);
     }),
 });

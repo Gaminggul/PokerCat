@@ -7,6 +7,7 @@ import { isNonEmptyArray, panic } from "functional-utilities";
 import { MPGameState } from "../../../code/classes/mp_game_state";
 import { MPUser } from "../../../code/classes/mp_user";
 import { ensure_user_channel } from "../../../code/channel";
+import { run_bot_turns } from "../../../code/bots";
 
 export const gameRouter = createTRPCRouter({
     // Not just game-related: this is the user's private/presence channel,
@@ -116,7 +117,7 @@ export const gameRouter = createTRPCRouter({
             });
         }
 
-        await generated_game.distribute();
+        await run_bot_turns(generated_game);
     }),
 
     submitGameAction: protectedProcedure
@@ -142,6 +143,6 @@ export const gameRouter = createTRPCRouter({
                 })) ?? panic("Player not found");
             const game = MPGameState.from_prisma_data(player.game);
             game.instance.action(input, player.id);
-            await game.distribute();
+            await run_bot_turns(game);
         }),
 });

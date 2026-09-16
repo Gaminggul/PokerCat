@@ -47,7 +47,10 @@ export class MPPlayer implements Player, PrismaPlayer {
             prismaPlayer.gameId,
             prismaPlayer.had_turn,
             prismaPlayer.user.name,
-            prismaPlayer.user.channel ?? `player-${v4()}`,
+            // Bots have no client and never subscribe to a channel.
+            prismaPlayer.user.bot
+                ? undefined
+                : prismaPlayer.user.channel ?? `player-${v4()}`,
         );
     }
 
@@ -62,7 +65,7 @@ export class MPPlayer implements Player, PrismaPlayer {
         gameId: string,
         had_turn: boolean,
         name: string,
-        channel: string,
+        channel: string | undefined,
     ) {
         this.id = id;
         this.card1 = card1;
@@ -199,7 +202,7 @@ export class MPGameState implements GameState<MPPlayer> {
                     game_id,
                     data.had_turn,
                     user.name,
-                    user.channel ?? `player-${v4()}`,
+                    user.bot ? undefined : user.channel ?? `player-${v4()}`,
                 ),
             events,
         );
@@ -213,17 +216,8 @@ export class MPGameState implements GameState<MPPlayer> {
     async distribute(): Promise<void> {
         const pusher = create_pusher_server();
         console.log(this.instance.id);
-        const chipUpdates = this.instance.has_ended()
-            ? this.instance.current_game_state.players.map((p) =>
-                  prisma.user.update({
-                      where: { id: p.id },
-                      data: { chips: p.chip_amount },
-                  }),
-              )
-            : [];
 
         await Promise.all([
-            ...chipUpdates,
             pusher.triggerBatch(
                 this.instance.current_game_state.players
                     .filter((p) => p.channel)
@@ -266,21 +260,36 @@ export class MPGameState implements GameState<MPPlayer> {
                         update: {
                             users: {
                                 updateMany:
-                                    this.instance.current_game_state.players.map(
-                                        (p) => ({
+                                    this.instance.current_game_state.players
+                                        .filter((p) => p.channel)
+                                        .map((p) => ({
                                             where: {
                                                 id: p.id,
                                             },
                                             data: {
                                                 channel: p.channel,
                                             },
-                                        }),
-                                    ),
+                                        })),
                             },
                         },
                     },
                 },
             }),
         ]);
+
+        // Persist final chip counts only once the hand is over. Done after
+        // (not alongside) the game update above: that update also writes the
+        // same User rows (their channel), and CockroachDB aborts concurrent
+        // writes to a row with a "write conflict" (P2034).
+        if (this.instance.has_ended()) {
+            await Promise.all(
+                this.instance.current_game_state.players.map((p) =>
+                    prisma.user.update({
+                        where: { id: p.id },
+                        data: { chips: p.chip_amount },
+                    }),
+                ),
+            );
+        }
     }
 }

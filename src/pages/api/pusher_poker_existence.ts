@@ -31,6 +31,17 @@ async function handle_event(event: PusherExistence["events"][number]) {
 
     if (event.channel.startsWith("lobby")) {
         console.log("Deleting lobby for channel", event.channel);
+        // Grab the lobby's bot users before deleting it - once the lobby is
+        // gone their `lobbyId` is nulled and we can no longer find them.
+        const lobby = await prisma.lobby
+            .findUnique({
+                where: { channel: event.channel },
+                select: {
+                    id: true,
+                    users: { where: { bot: true }, select: { id: true } },
+                },
+            })
+            .catch(() => null);
         try {
             await prisma.lobby.delete({
                 where: { channel: event.channel },
@@ -43,6 +54,15 @@ async function handle_event(event: PusherExistence["events"][number]) {
                 "Failed to delete lobby (likely already gone):",
                 e,
             );
+        }
+        if (lobby && lobby.users.length > 0) {
+            await prisma.user
+                .deleteMany({
+                    where: { id: { in: lobby.users.map((u) => u.id) } },
+                })
+                .catch((e) =>
+                    console.error("Failed to clean up bot users:", e),
+                );
         }
         return;
     }
@@ -102,7 +122,13 @@ const handler: NextApiHandler = async (req, res) => {
         res.status(405).send({ message: "Only POST requests allowed" });
         return;
     }
-    const body = pusher_existence_schema.parse(req.body);
+    const parsed = pusher_existence_schema.safeParse(req.body);
+    if (!parsed.success) {
+        console.error("Invalid pusher existence payload", parsed.error.issues);
+        res.status(400).send({ message: "Invalid payload" });
+        return;
+    }
+    const body = parsed.data;
     console.log("Received pusher existence event");
     // One event failing (e.g. a benign race between two departures) must
     // not stop the others from being processed, and must not turn into an

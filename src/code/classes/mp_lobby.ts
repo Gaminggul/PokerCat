@@ -89,6 +89,7 @@ export class MPLobby {
                 id: u.id,
                 name: u.name,
                 image: u.image,
+                bot: u.bot,
             })),
             blindIndex: this.blindIndex,
             channel: this.channel,

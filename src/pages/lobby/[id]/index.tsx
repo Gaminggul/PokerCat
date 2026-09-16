@@ -1,5 +1,5 @@
 import { useRouter } from "next/router";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../../utils/api";
 import { Layout } from "../../../components/layout";
 import { subscribe, unsubscribe, useChannel } from "../../../code/pusher";
@@ -16,9 +16,15 @@ import { createJsonSchema } from "../../../utils/json_util";
 import { maybe_global } from "functional-utilities";
 import WarnClose from "../../../components/warnclose";
 import { TableOld } from "../../../components/table_old";
-import { Avatar, Button, Spinner } from "@nextui-org/react";
-import { IoCaretForward } from "react-icons/io5";
-import { Input } from "@nextui-org/react";
+import { Avatar, Button, Input, Spinner } from "@nextui-org/react";
+import {
+    IoAdd,
+    IoCaretForward,
+    IoCheckmark,
+    IoClose,
+    IoCopyOutline,
+    IoPeople,
+} from "react-icons/io5";
 type Comparator<T> = (prev: T, next: T) => boolean;
 
 function useConditionalMemo<T>(
@@ -37,6 +43,15 @@ function useConditionalMemo<T>(
     }, [getValue, shouldUpdate]);
 
     return value;
+}
+
+function LoadingScreen({ label }: { label: string }) {
+    return (
+        <div className="flex min-h-[calc(100vh-4rem)] flex-col items-center justify-center gap-4">
+            <Spinner size="lg" color="secondary" />
+            <p className="font-display text-lg text-white/70">{label}</p>
+        </div>
+    );
 }
 
 function Lobby() {
@@ -153,9 +168,7 @@ function Lobby() {
                 {lobby ? (
                     <LobbyPage lobby={lobby} />
                 ) : (
-                    <div>
-                        <h1>Loading...</h1>
-                    </div>
+                    <LoadingScreen label="Taking a seat…" />
                 )}
             </Layout>
             {warnOnNavigation && (
@@ -173,73 +186,182 @@ function LobbyPage({ lobby }: { lobby: VisualLobbyState }) {
     );
 }
 
-function LobbyWaitPage({ lobby }: { lobby: VisualLobbyState }) {
-    const requestGameStart = api.lobby.requestGameStart.useMutation();
-    const { data: session } = useSession();
-    const isOwner = session?.user?.id === lobby.ownerId;
-    const canStart =
-        !!lobby.startAt ||
-        (lobby.access === "private" &&
-            isOwner &&
-            lobby.users.length >= player_start_amount);
+function InviteLink({ lobbyId }: { lobbyId: string }) {
+    const [copied, setCopied] = useState(false);
+    const url =
+        typeof window !== "undefined"
+            ? `${window.location.origin}/lobby/${lobbyId}`
+            : "";
+
     return (
-        <div className="flex h-full flex-col justify-between p-8">
-            <p className="text-gray-500">Lobby - {lobby.name ?? lobby.id}</p>
-            <div className="flex justify-evenly">
-                <div>
-                    <LobbySettings lobby={lobby} isOwner={isOwner} />
-                </div>
-                <div className="flex flex-col gap-4">
-                    <h2 className="text-center text-3xl font-bold">Players</h2>
-                    <div className="flex flex-wrap justify-center gap-4">
-                        {lobby.users.map((user) => (
-                            <Corners key={user.id}>
-                                <div className="flex items-center gap-2 p-4">
-                                    <Avatar src={user.image ?? "/favicon.ico"}></Avatar>
-                                    {user.id === lobby.ownerId && (
-                                        <span className="font-bold text-red-500">
-                                            Owner
-                                        </span>
-                                    )}{" "}
-                                    {user.name}
-                                </div>
-                            </Corners>
-                        ))}
-                    </div>
-                </div>
-            </div>
-            <div className="flex justify-center">
+        <div className="flex w-full max-w-md flex-col gap-2">
+            <label className="text-xs font-medium uppercase tracking-wide text-white/50">
+                Invite link
+            </label>
+            <div className="flex gap-2">
+                <Input
+                    isReadOnly
+                    value={url}
+                    variant="bordered"
+                    classNames={{ input: "text-white/80" }}
+                    onClick={(e) => e.currentTarget.select()}
+                />
                 <Button
-                    className="p-12 px-24 text-2xl font-black"
-                    color="primary"
-                    isDisabled={!canStart}
-                    onClick={() => requestGameStart.mutate()}
+                    color={copied ? "success" : "secondary"}
+                    variant="flat"
+                    startContent={
+                        copied ? <IoCheckmark /> : <IoCopyOutline />
+                    }
+                    onPress={() => {
+                        navigator.clipboard
+                            ?.writeText(url)
+                            .then(() => {
+                                setCopied(true);
+                                setTimeout(() => setCopied(false), 1500);
+                            })
+                            .catch(() => undefined);
+                    }}
                 >
-                    Start
-                    <IoCaretForward size={100}></IoCaretForward>
+                    {copied ? "Copied" : "Copy"}
                 </Button>
             </div>
-            <div className="flex justify-center bg-slate-200 p-8 text-2xl text-slate-800">
-                <div className="flex gap-2">
-                    <Spinner color="secondary" />
-                    {lobby.game_started ? (
-                        <>Game is starting</>
-                    ) : lobby.startAt ? (
-                        <>
-                            Game starts in{" "}
-                            <Timer
-                                end_time={lobby.startAt}
-                                on_end={requestGameStart.mutate}
-                            ></Timer>
-                        </>
+        </div>
+    );
+}
+
+function LobbyWaitPage({ lobby }: { lobby: VisualLobbyState }) {
+    const utils = api.useContext();
+    const requestGameStart = api.lobby.requestGameStart.useMutation();
+    const removeBot = api.lobby.removeBot.useMutation({
+        onSettled: () => void utils.lobby.getLobby.invalidate(),
+    });
+    const { data: session } = useSession();
+    const isOwner = session?.user?.id === lobby.ownerId;
+    const isPrivate = lobby.access === "private";
+    const canStart =
+        !!lobby.startAt ||
+        (isPrivate && isOwner && lobby.users.length >= player_start_amount);
+    const needed = Math.max(0, player_start_amount - lobby.users.length);
+    const roomLeft = Math.max(0, lobby.size - lobby.users.length);
+    const emptySeats = Math.min(roomLeft, Math.max(needed, 1));
+
+    return (
+        <div className="mx-auto flex min-h-[calc(100vh-4rem)] w-full max-w-2xl flex-col items-center justify-center gap-6 px-4 py-12">
+            <div className="text-center">
+                <p className="text-xs uppercase tracking-[0.3em] text-secondary/80">
+                    {isPrivate ? "Private table" : "Public table"}
+                </p>
+                <h1 className="font-display text-3xl font-extrabold">
+                    {lobby.name && lobby.name !== "Unnamed Lobby"
+                        ? lobby.name
+                        : "Lobby"}
+                </h1>
+            </div>
+
+            <div className="w-full rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-md">
+                <div className="mb-4 flex items-center gap-2 text-white/70">
+                    <IoPeople />
+                    <span className="text-sm font-medium">
+                        Players ({lobby.users.length}/{lobby.size})
+                    </span>
+                </div>
+                <div className="flex flex-wrap justify-center gap-3">
+                    {lobby.users.map((user) => (
+                        <div
+                            key={user.id}
+                            className="flex items-center gap-2 rounded-full border border-white/10 bg-black/20 py-1.5 pl-1.5 pr-3"
+                        >
+                            <Avatar
+                                size="sm"
+                                src={user.image ?? undefined}
+                                name={user.name}
+                                className="h-7 w-7 text-tiny"
+                            />
+                            <span className="text-sm text-white/90">
+                                {user.name}
+                            </span>
+                            {user.id === lobby.ownerId && (
+                                <span className="rounded-full bg-secondary/20 px-2 py-0.5 text-[10px] font-bold uppercase text-secondary">
+                                    Host
+                                </span>
+                            )}
+                            {user.bot && (
+                                <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase text-white/50">
+                                    Bot
+                                </span>
+                            )}
+                            {isOwner && user.bot && (
+                                <button
+                                    aria-label="Remove bot"
+                                    className="ml-0.5 rounded-full p-0.5 text-white/40 transition hover:bg-white/10 hover:text-danger"
+                                    onClick={() =>
+                                        removeBot.mutate({ botId: user.id })
+                                    }
+                                >
+                                    <IoClose size={14} />
+                                </button>
+                            )}
+                        </div>
+                    ))}
+                    {Array.from({ length: emptySeats }).map((_, i) => (
+                        <div
+                            key={`empty-${i}`}
+                            className="flex items-center gap-2 rounded-full border border-dashed border-white/15 py-1.5 pl-1.5 pr-4 text-white/30"
+                        >
+                            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-dashed border-white/20 text-xs">
+                                ?
+                            </span>
+                            <span className="text-sm">Open</span>
+                        </div>
+                    ))}
+                </div>
+            </div>
+
+            {isOwner && isPrivate && <HostControls lobby={lobby} />}
+
+            {isPrivate && <InviteLink lobbyId={lobby.id} />}
+
+            <div className="flex flex-col items-center gap-3 pt-2">
+                {isOwner && isPrivate ? (
+                    <Button
+                        size="lg"
+                        color="secondary"
+                        variant="shadow"
+                        className="px-16 py-7 text-lg font-black"
+                        isDisabled={!canStart}
+                        isLoading={requestGameStart.isLoading}
+                        endContent={<IoCaretForward size={22} />}
+                        onClick={() => requestGameStart.mutate()}
+                    >
+                        Start game
+                    </Button>
+                ) : null}
+
+                <div className="flex items-center gap-2 text-white/60">
+                    <Spinner size="sm" color="secondary" />
+                    {lobby.startAt ? (
+                        <span>
+                            Starting in{" "}
+                            <span className="font-bold text-white">
+                                <Timer
+                                    end_time={lobby.startAt}
+                                    on_end={requestGameStart.mutate}
+                                />
+                            </span>
+                            s
+                        </span>
+                    ) : needed > 0 ? (
+                        <span>
+                            {isOwner && isPrivate ? (
+                                <>Add {needed} more player{needed === 1 ? "" : "s"} or a bot to start</>
+                            ) : (
+                                <>Waiting for {needed} more player{needed === 1 ? "" : "s"}…</>
+                            )}
+                        </span>
+                    ) : isOwner && isPrivate ? (
+                        <span>Ready when you are.</span>
                     ) : (
-                        <>
-                            Waiting for{" "}
-                            <span className="font-bold">
-                                {player_start_amount - lobby.users.length}
-                            </span>{" "}
-                            more players to start
-                        </>
+                        <span>Waiting for the host to start…</span>
                     )}
                 </div>
             </div>
@@ -247,66 +369,71 @@ function LobbyWaitPage({ lobby }: { lobby: VisualLobbyState }) {
     );
 }
 
-function Corners({ children }: { children: ReactNode }) {
-    return (
-        <div className="relative">
-            <div className="h-full w-full shadow-md">{children}</div>
-            <div className="absolute right-0 top-0 h-4 w-4 border-r-2 border-t-2 border-gray-400 dark:border-white"></div>
-            <div className="absolute bottom-0 left-0 h-4 w-4 border-b-2 border-l-2 border-gray-400 dark:border-white"></div>
-            <div className="absolute right-1 top-1 h-2 w-2 border-r-1 border-t-1 border-gray-400 dark:border-white"></div>
-            <div className="absolute bottom-1 left-1 h-2 w-2 border-b-1 border-l-1 border-gray-400 dark:border-white"></div>
-        </div>
-    );
-}
-
-function LobbySettings({
-    lobby,
-    isOwner,
-}: {
-    lobby: VisualLobbyState;
-    isOwner: boolean;
-}) {
+function HostControls({ lobby }: { lobby: VisualLobbyState }) {
+    const utils = api.useContext();
     const [name, setName] = useState(lobby.name ?? "");
-    const updateName = api.lobby.updateLobbyName.useMutation();
+    const currentName =
+        lobby.name && lobby.name !== "Unnamed Lobby" ? lobby.name : "";
+
+    const updateName = api.lobby.updateLobbyName.useMutation({
+        onSettled: () => void utils.lobby.getLobby.invalidate(),
+    });
+    const addBot = api.lobby.addBot.useMutation({
+        onSettled: () => void utils.lobby.getLobby.invalidate(),
+    });
+
+    const botCount = lobby.users.filter((u) => u.bot).length;
+    const full = lobby.users.length >= lobby.size;
 
     return (
-        <div>
-            <h2 className="text-center text-3xl font-bold">Settings</h2>
-            <div className="flex flex-col gap-4 pt-4">
-                <div className="flex flex-col gap-2">
-                    <label className="text-sm font-medium">Lobby Name</label>
-                    {isOwner ? (
-                        <div className="flex gap-2">
-                            <Input
-                                value={name}
-                                onChange={(e) => setName(e.target.value)}
-                                placeholder="Lobby name..."
-                                size="sm"
-                            />
-                            <Button
-                                size="sm"
-                                color="primary"
-                                isLoading={updateName.isLoading}
-                                onClick={() => updateName.mutate({ name })}
-                                isDisabled={!name.trim()}
-                            >
-                                Save
-                            </Button>
-                        </div>
-                    ) : (
-                        <p className="text-gray-600 dark:text-gray-300">
-                            {lobby.name ?? "Unnamed Lobby"}
-                        </p>
-                    )}
-                </div>
-                <div className="flex flex-col gap-2">
-                    <label className="text-sm font-medium">
-                        Min. players to start
-                    </label>
-                    <p className="text-gray-600 dark:text-gray-300">
-                        {player_start_amount}
+        <div className="flex w-full flex-col gap-4 rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-md">
+            <p className="text-xs font-semibold uppercase tracking-wide text-white/50">
+                Host controls
+            </p>
+
+            <div className="flex items-end gap-2">
+                <Input
+                    label="Table name"
+                    labelPlacement="outside"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Name your table…"
+                    variant="bordered"
+                    maxLength={40}
+                />
+                <Button
+                    color="primary"
+                    variant="flat"
+                    isLoading={updateName.isLoading}
+                    onClick={() => updateName.mutate({ name: name.trim() })}
+                    isDisabled={!name.trim() || name.trim() === currentName}
+                >
+                    Save
+                </Button>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 rounded-xl bg-black/20 px-4 py-3">
+                <div>
+                    <p className="text-sm font-medium text-white/90">
+                        Bots
+                    </p>
+                    <p className="text-xs text-white/40">
+                        {botCount === 0
+                            ? "Fill empty seats with computer players"
+                            : `${botCount} bot${botCount === 1 ? "" : "s"} at the table`}
                     </p>
                 </div>
+                <Button
+                    size="sm"
+                    color="secondary"
+                    variant="flat"
+                    startContent={<IoAdd size={18} />}
+                    isLoading={addBot.isLoading}
+                    isDisabled={full}
+                    onClick={() => addBot.mutate()}
+                >
+                    Add bot
+                </Button>
             </div>
         </div>
     );
@@ -361,7 +488,7 @@ function MultiPlayer() {
     }, [visualGameStateQuery.data, router]);
 
     return (
-        <div className="h-full">
+        <div className="h-[calc(100vh)]">
             {visualGameState ? (
                 <TableOld
                     state={visualGameState}
@@ -369,7 +496,7 @@ function MultiPlayer() {
                     restart_action={requestGameRestart.mutate}
                 />
             ) : (
-                <div>Loading...</div>
+                <LoadingScreen label="Dealing you in…" />
             )}
         </div>
     );

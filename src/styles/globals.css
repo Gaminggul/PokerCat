@@ -2,12 +2,97 @@
 @tailwind components;
 @tailwind utilities;
 
-@import url("https://fonts.googleapis.com/css2?family=Oxygen&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Oxygen:wght@400;700&family=Poppins:wght@500;600;700;800&display=swap");
+
+:root {
+    color-scheme: light dark;
+}
 
 * {
-    font-family: "Oxygen", sans-serif;
+    font-family: "Oxygen", ui-sans-serif, system-ui, sans-serif;
+}
+
+h1,
+h2,
+h3,
+.font-display {
+    font-family: "Poppins", "Oxygen", ui-sans-serif, sans-serif;
+}
+
+html,
+body,
+#__next {
+    min-height: 100%;
 }
 
 body {
     overflow-y: hidden;
+    background-color: #0a1f17;
+    color: #e8f0ec;
+}
+
+/* Casino-felt backdrop used across the app */
+.felt-bg {
+    background-color: #0a3a24;
+    background-image:
+        radial-gradient(
+            ellipse at 50% 0%,
+            rgba(26, 122, 76, 0.55) 0%,
+            rgba(10, 58, 36, 0) 60%
+        ),
+        radial-gradient(
+            ellipse at 50% 120%,
+            rgba(0, 0, 0, 0.5) 0%,
+            rgba(10, 58, 36, 0) 55%
+        ),
+        repeating-linear-gradient(
+            45deg,
+            rgba(255, 255, 255, 0.015) 0px,
+            rgba(255, 255, 255, 0.015) 2px,
+            transparent 2px,
+            transparent 6px
+        );
+}
+
+.light .felt-bg {
+    background-color: #f1f5f2;
+    background-image: radial-gradient(
+        ellipse at 50% 0%,
+        rgba(15, 81, 50, 0.12) 0%,
+        rgba(241, 245, 242, 0) 60%
+    );
+    color: #0a1f17;
+}
+
+/* Subtle gold text used for the brand + headings */
+.text-gradient-gold {
+    background: linear-gradient(180deg, #f7d774 0%, #e7b93c 55%, #c99a1f 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+/* Playing-card frame */
+.playing-card {
+    border-radius: 8px;
+    background: #fff;
+    box-shadow:
+        0 2px 6px rgba(0, 0, 0, 0.35),
+        0 0 0 1px rgba(0, 0, 0, 0.08) inset;
+}
+
+/* Thin, themed scrollbars */
+*::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+*::-webkit-scrollbar-track {
+    background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+    background: rgba(231, 185, 60, 0.35);
+    border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+    background: rgba(231, 185, 60, 0.55);
 }

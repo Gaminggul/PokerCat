@@ -1,42 +1,47 @@
-import { Button } from "@nextui-org/react";
 import { noop } from "functional-utilities";
 import React, { useEffect, useState } from "react";
 import { DarkModeSwitch } from "react-toggle-dark-mode";
 
+function applyTheme(dark: boolean) {
+    const root = document.documentElement;
+    root.classList.toggle("dark", dark);
+    root.classList.toggle("light", !dark);
+}
+
 const DarkModeToggle: React.FC = () => {
-    const [isDarkMode, setIsDarkMode] = useState(false);
+    // Dark ("casino") mode is the default; only an explicit "false" opts out.
+    const [isDarkMode, setIsDarkMode] = useState(true);
 
     useEffect(() => {
-        const stored = localStorage.getItem("darkMode");
-        const enabled = stored === "true";
+        const enabled = localStorage.getItem("darkMode") !== "false";
         setIsDarkMode(enabled);
-        document.documentElement.classList.toggle("dark", enabled);
+        applyTheme(enabled);
     }, []);
 
     const toggleDarkMode = () => {
         const next = !isDarkMode;
-        document.documentElement.classList.toggle("dark", next);
+        applyTheme(next);
         localStorage.setItem("darkMode", String(next));
         setIsDarkMode(next);
     };
 
     return (
-        <Button
-            className="flex w-fit self-center rounded-md"
-            color="secondary"
+        <button
             onClick={toggleDarkMode}
-            variant="shadow"
+            className="flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-sm text-foreground/80 transition hover:bg-white/10"
+            aria-label="Toggle dark mode"
         >
-            <p className="text-sm">
-                Turn on {isDarkMode ? "light" : "dark"} mode
-            </p>
+            <span className="hidden sm:inline">
+                {isDarkMode ? "Dark" : "Light"}
+            </span>
             <DarkModeSwitch
-                size={40}
+                size={22}
                 onChange={noop}
                 checked={isDarkMode}
-                sunColor="#ffe666"
+                sunColor="#e7b93c"
+                moonColor="#e8f0ec"
             />
-        </Button>
+        </button>
     );
 };
 

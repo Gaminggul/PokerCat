@@ -13,9 +13,19 @@ const MyApp: AppType<{ session: Session | null }> = ({
     return (
         <>
             <Head>
+                <title>PokerCat — Texas Hold&apos;em with friends</title>
+                <meta
+                    name="description"
+                    content="Play Texas Hold'em Poker in your browser with friends."
+                />
+                <meta name="viewport" content="width=device-width, initial-scale=1" />
+                <meta name="theme-color" content="#0a1f17" />
+                <link rel="icon" href="/favicon.ico" />
+                {/* Default to dark ("casino") mode unless the user explicitly
+                    chose light. Runs before paint to avoid a flash. */}
                 <script
                     dangerouslySetInnerHTML={{
-                        __html: `(function(){try{if(localStorage.getItem('darkMode')==='true'){document.documentElement.classList.add('dark')}}catch(e){}})()`,
+                        __html: `(function(){try{var m=localStorage.getItem('darkMode');if(m!=='false'){document.documentElement.classList.add('dark')}else{document.documentElement.classList.add('light')}}catch(e){document.documentElement.classList.add('dark')}})()`,
                     }}
                 />
             </Head>

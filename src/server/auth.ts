@@ -40,6 +40,10 @@ declare module "next-auth" {
  * @see https://next-auth.js.org/configuration/options
  **/
 export const authOptions: NextAuthOptions = {
+    pages: {
+        signIn: "/auth/signin",
+        error: "/auth/signin",
+    },
     callbacks: {
         session({ session, user }) {
             if (session.user) {
@@ -50,28 +54,33 @@ export const authOptions: NextAuthOptions = {
         },
     },
     adapter: PrismaAdapter(prisma),
+    // Only enable providers that actually have credentials configured, so the
+    // sign-in page doesn't show buttons that lead to an OAuth error.
     providers: [
-        DiscordProvider({
-            clientId: env.DISCORD_CLIENT_ID,
-            clientSecret: env.DISCORD_CLIENT_SECRET,
-        }),
-        GoogleProvider({
-            clientId: env.GOOGLE_CLIENT_ID,
-            clientSecret: env.GOOGLE_CLIENT_SECRET,
-        }),
-        GithubProvider({
-            clientId: env.GITHUB_CLIENT_ID,
-            clientSecret: env.GITHUB_CLIENT_SECRET,
-        }),
-        /**
-         * ...add more providers here
-         *
-         * Most other providers require a bit more work than the Discord provider.
-         * For example, the GitHub provider requires you to add the
-         * `refresh_token_expires_in` field to the Account model. Refer to the
-         * NextAuth.js docs for the provider you want to use. Example:
-         * @see https://next-auth.js.org/providers/github
-         **/
+        ...(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET
+            ? [
+                  DiscordProvider({
+                      clientId: env.DISCORD_CLIENT_ID,
+                      clientSecret: env.DISCORD_CLIENT_SECRET,
+                  }),
+              ]
+            : []),
+        ...(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+            ? [
+                  GoogleProvider({
+                      clientId: env.GOOGLE_CLIENT_ID,
+                      clientSecret: env.GOOGLE_CLIENT_SECRET,
+                  }),
+              ]
+            : []),
+        ...(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET
+            ? [
+                  GithubProvider({
+                      clientId: env.GITHUB_CLIENT_ID,
+                      clientSecret: env.GITHUB_CLIENT_SECRET,
+                  }),
+              ]
+            : []),
     ],
 };
 

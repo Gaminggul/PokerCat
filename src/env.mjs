@@ -27,6 +27,12 @@ const server = z.object({
     GITHUB_CLIENT_ID: z.string(),
     GITHUB_CLIENT_SECRET: z.string(),
     PUSHER_SECRET: z.string().min(1),
+    // Optional: point the server-side Pusher client at a self-hosted
+    // Pusher-compatible server (e.g. Soketi). When unset, the hosted
+    // Pusher service (via NEXT_PUBLIC_PUSHER_CLUSTER) is used.
+    PUSHER_HOST: z.string().optional(),
+    PUSHER_PORT: z.coerce.number().optional(),
+    PUSHER_USE_TLS: z.enum(["true", "false"]).optional(),
     PROXY_URL: z.string().url().optional(),
     PROXY_SECRET: z.string().optional(),
 });
@@ -41,6 +47,12 @@ const client = z.object({
     NEXT_PUBLIC_PUSHER_APP_ID: z.string().min(1),
     NEXT_PUBLIC_PUSHER_APP_KEY: z.string().min(1),
     NEXT_PUBLIC_PUSHER_CLUSTER: z.string().min(1),
+    // Optional: point the browser Pusher client at a self-hosted
+    // Pusher-compatible server (e.g. Soketi). When unset, the hosted
+    // Pusher service is used.
+    NEXT_PUBLIC_PUSHER_HOST: z.string().optional(),
+    NEXT_PUBLIC_PUSHER_PORT: z.coerce.number().optional(),
+    NEXT_PUBLIC_PUSHER_FORCE_TLS: z.enum(["true", "false"]).optional(),
 });
 
 /**
@@ -60,9 +72,15 @@ const processEnv = {
     GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID,
     GITHUB_CLIENT_SECRET: process.env.GITHUB_CLIENT_SECRET,
     PUSHER_SECRET: process.env.PUSHER_SECRET,
+    PUSHER_HOST: process.env.PUSHER_HOST,
+    PUSHER_PORT: process.env.PUSHER_PORT,
+    PUSHER_USE_TLS: process.env.PUSHER_USE_TLS,
     NEXT_PUBLIC_PUSHER_APP_ID: process.env.NEXT_PUBLIC_PUSHER_APP_ID,
     NEXT_PUBLIC_PUSHER_APP_KEY: process.env.NEXT_PUBLIC_PUSHER_APP_KEY,
     NEXT_PUBLIC_PUSHER_CLUSTER: process.env.NEXT_PUBLIC_PUSHER_CLUSTER,
+    NEXT_PUBLIC_PUSHER_HOST: process.env.NEXT_PUBLIC_PUSHER_HOST,
+    NEXT_PUBLIC_PUSHER_PORT: process.env.NEXT_PUBLIC_PUSHER_PORT,
+    NEXT_PUBLIC_PUSHER_FORCE_TLS: process.env.NEXT_PUBLIC_PUSHER_FORCE_TLS,
     PROXY_URL: process.env.PROXY_URL,
     PROXY_SECRET: process.env.PROXY_SECRET,
     // NEXT_PUBLIC_CLIENTVAR: process.env.NEXT_PUBLIC_CLIENTVAR,

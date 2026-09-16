@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 
 const PUSHER_APP_KEY = env.NEXT_PUBLIC_PUSHER_APP_KEY;
 const PUSHER_CLUSTER = env.NEXT_PUBLIC_PUSHER_CLUSTER;
+const PUSHER_HOST = env.NEXT_PUBLIC_PUSHER_HOST;
+const PUSHER_PORT = env.NEXT_PUBLIC_PUSHER_PORT;
+const PUSHER_FORCE_TLS = env.NEXT_PUBLIC_PUSHER_FORCE_TLS === "true";
 
 let pusher: Pusher | null = null;
 let subscriptions = 0;
@@ -11,8 +14,20 @@ let subscriptions = 0;
 function getPusher(): Pusher {
     if (!pusher) {
         console.log("Creating pusher");
+        // When PUSHER_HOST is set we're talking to a self-hosted
+        // Pusher-compatible server (Soketi); otherwise the hosted service.
         pusher = new Pusher(PUSHER_APP_KEY, {
             cluster: PUSHER_CLUSTER,
+            ...(PUSHER_HOST
+                ? {
+                      wsHost: PUSHER_HOST,
+                      wsPort: PUSHER_PORT ?? 6001,
+                      wssPort: PUSHER_PORT ?? 6001,
+                      forceTLS: PUSHER_FORCE_TLS,
+                      enabledTransports: ["ws", "wss"],
+                      disableStats: true,
+                  }
+                : {}),
         });
     }
     return pusher;
